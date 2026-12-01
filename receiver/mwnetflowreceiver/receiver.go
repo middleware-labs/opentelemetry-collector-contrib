@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/netsampler/goflow2/v2/decoders/netflow"
+	"github.com/netsampler/goflow2/v2/decoders/netflowlegacy"
 	"github.com/netsampler/goflow2/v2/producer"
 	protoproducer "github.com/netsampler/goflow2/v2/producer/proto"
 	"github.com/netsampler/goflow2/v2/utils"
@@ -249,15 +250,21 @@ func (r *netflowReceiver) consume() {
 	}
 }
 
+// maxRecordsPerSend caps the log records in one ConsumeLogs call. A flush can
+// hold every flow key (all of them at shutdown); one huge payload would spike
+// memory and can exceed the exporter's or backend's request size limit.
+const maxRecordsPerSend = 10000
+
 // send is the aggregator's flush callback.
 func (r *netflowReceiver) send(flushTime time.Time, flows []*flowagg.Flow, stats flowagg.FlushStats) {
 	ctx := context.Background()
 	r.tel.recordFlush(ctx, stats, len(r.flowIn))
-	if len(flows) == 0 {
-		return
-	}
-	if err := r.next.ConsumeLogs(ctx, buildLogs(flushTime, flows, r.hostname)); err != nil {
-		r.logger.Error("Failed to send flows", zap.Int("flows", len(flows)), zap.Error(err))
+	for len(flows) > 0 {
+		n := min(len(flows), maxRecordsPerSend)
+		if err := r.next.ConsumeLogs(ctx, buildLogs(flushTime, flows[:n], r.hostname)); err != nil {
+			r.logger.Error("Failed to send flows", zap.Int("flows", n), zap.Error(err))
+		}
+		flows = flows[n:]
 	}
 }
 
@@ -321,6 +328,11 @@ func (p *aggProducer) Produce(msg any, args *producer.ProduceArgs) (set []produc
 			err = fmt.Errorf("panic while decoding a flow packet: %v", rec)
 		}
 	}()
+	if v5, ok := msg.(*netflowlegacy.PacketNetFlowV5); ok {
+		if cerr := checkV5(v5); cerr != nil {
+			return nil, cerr
+		}
+	}
 	set, err = p.wrapped.Produce(msg, args)
 	if err != nil {
 		return set, err
@@ -345,6 +357,28 @@ func (p *aggProducer) Produce(msg any, args *producer.ProduceArgs) (set []produc
 	}
 	p.tel.flowsReceived.Add(context.Background(), int64(len(set)))
 	return set, nil
+}
+
+// maxV5Records is the most records a NetFlow v5 packet can carry.
+const maxV5Records = 30
+
+// checkV5 rejects a NetFlow v5 packet whose header count is impossible and
+// drops the records the packet did not contain. goflow2 sizes the record list
+// from the header count and stops reading when the payload runs out, so a
+// garbage packet claiming 40000 records would give 40000 empty flows.
+func checkV5(p *netflowlegacy.PacketNetFlowV5) error {
+	if p.Count == 0 || p.Count > maxV5Records {
+		return fmt.Errorf("invalid NetFlow v5 packet: header count %d (allowed 1-%d)", p.Count, maxV5Records)
+	}
+	recs := p.Records
+	for len(recs) > 0 && recs[len(recs)-1] == (netflowlegacy.RecordsNetFlowV5{}) {
+		recs = recs[:len(recs)-1]
+	}
+	if len(recs) == 0 {
+		return errors.New("invalid NetFlow v5 packet: no records")
+	}
+	p.Records = recs
+	return nil
 }
 
 func mappingByField(ms []MappingConfig) map[uint16]*MappingConfig {

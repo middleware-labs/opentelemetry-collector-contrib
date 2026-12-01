@@ -276,6 +276,52 @@ func TestBadPacketIsSkipped(t *testing.T) {
 	require.Eventually(t, func() bool { return r.agg.Received() == 1 }, 5*time.Second, 10*time.Millisecond)
 }
 
+// goflow2 sizes the v5 record list from the header count: a packet claiming
+// more records than it holds must not turn into empty flows.
+func TestNetFlowV5BadCount(t *testing.T) {
+	cfg := testConfig(t)
+	r, sink := startReceiver(t, cfg, true, defaultTick)
+	rec := v5Record{src: [4]byte{10, 0, 0, 1}, dst: [4]byte{10, 0, 0, 2}, srcPort: 1, dstPort: 2, proto: 6, bytes: 1, packets: 1}
+
+	huge := netflowV5(1, 0, rec)
+	binary.BigEndian.PutUint16(huge[2:], 40000) // impossible count: packet rejected
+	short := netflowV5(2, 0, rec, rec)
+	binary.BigEndian.PutUint16(short[2:], 5) // says 5, holds 2: keep the 2
+	send(t, cfg.Listeners[0].Port, huge, short, netflowV5(3, 0, rec))
+
+	require.Eventually(t, func() bool { return r.agg.Received() == 3 }, 5*time.Second, 10*time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+	assert.Equal(t, uint64(3), r.agg.Received())
+	require.NoError(t, r.Shutdown(t.Context()))
+	assert.Equal(t, 1, sink.LogRecordCount())
+}
+
+// A flush larger than maxRecordsPerSend goes out in several ConsumeLogs calls.
+func TestSendInChunks(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Aggregation.PortRollupDisabled = true
+	r, sink := startReceiver(t, cfg, true, defaultTick)
+	const keys = maxRecordsPerSend + 50
+	var pkts [][]byte
+	var recs []v5Record
+	for i := range keys {
+		recs = append(recs, v5Record{src: [4]byte{10, 1, byte(i >> 8), byte(i)}, dst: [4]byte{10, 2, 0, 1}, srcPort: 1000, dstPort: 443, proto: 6, bytes: 1, packets: 1})
+		if len(recs) == maxV5Records || i == keys-1 {
+			pkts = append(pkts, netflowV5(uint32(i), 0, recs...))
+			recs = nil
+		}
+	}
+	for _, p := range pkts {
+		send(t, cfg.Listeners[0].Port, p)
+		time.Sleep(50 * time.Microsecond)
+	}
+	require.Eventually(t, func() bool { return r.agg.Received() == keys }, 10*time.Second, 10*time.Millisecond)
+	require.NoError(t, r.Shutdown(t.Context()))
+	assert.Equal(t, keys, sink.LogRecordCount())
+	require.Len(t, sink.AllLogs(), 2)
+	assert.Equal(t, maxRecordsPerSend, sink.AllLogs()[0].LogRecordCount())
+}
+
 // A listener that cannot bind (192.0.2.1 is a documentation address, not on
 // this host) makes Start fail and leaves nothing running.
 func TestStartFailsOnBadAddress(t *testing.T) {
