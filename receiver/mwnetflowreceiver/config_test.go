@@ -28,7 +28,7 @@ func TestDefaults(t *testing.T) {
 	assert.Equal(t, "netflow", l.Scheme)
 	assert.Equal(t, 2055, l.Port)
 	assert.Equal(t, 1, l.Sockets)
-	assert.Equal(t, 2, l.Workers)
+	assert.Equal(t, 1, l.Workers, "the Datadog agent's default")
 	assert.Equal(t, 1000, l.QueueSize)
 	assert.Equal(t, "default", l.Namespace)
 	a := cfg.Aggregation
@@ -37,6 +37,27 @@ func TestDefaults(t *testing.T) {
 	assert.Equal(t, 10, a.PortRollupThreshold)
 	assert.Equal(t, 5*time.Minute, a.RollupTrackerRefreshInterval)
 	assert.Zero(t, a.MaxFlowsPerFlushInterval)
+	assert.Equal(t, 10_000, a.BufferSize)
+	assert.Equal(t, 5*time.Second, cfg.StopTimeout)
+}
+
+// Default ports follow the Datadog agent's flow types, whose names are accepted
+// too.
+func TestSchemeDefaultPorts(t *testing.T) {
+	for scheme, port := range map[string]int{
+		"netflow": 2055, "netflow5": 2055, "netflow9": 2055,
+		"ipfix": 4739, "sflow": 6343, "sflow5": 6343,
+	} {
+		cfg := createDefaultConfig()
+		cfg.Listeners[0].Scheme = scheme
+		require.NoError(t, cfg.Validate(), scheme)
+		cfg.applyDefaults()
+		assert.Equal(t, port, cfg.Listeners[0].Port, scheme)
+	}
+	cfg := createDefaultConfig()
+	cfg.Listeners[0].Scheme = "sflow5"
+	cfg.Listeners[0].Mapping = []MappingConfig{{Field: 95, Destination: "app"}}
+	require.ErrorContains(t, cfg.Validate(), "not sFlow")
 }
 
 func TestUnmarshal(t *testing.T) {
@@ -74,7 +95,9 @@ func TestValidate(t *testing.T) {
 		wantErr string
 	}{
 		{"no listener", func(c *Config) { c.Listeners = nil }, "at least one listener"},
-		{"bad scheme", func(c *Config) { c.Listeners[0].Scheme = "ipfix" }, "scheme must be netflow or sflow"},
+		{"bad scheme", func(c *Config) { c.Listeners[0].Scheme = "jflow" }, "scheme must be netflow, ipfix or sflow"},
+		{"negative buffer", func(c *Config) { c.Aggregation.BufferSize = -1 }, "buffer_size"},
+		{"negative stop timeout", func(c *Config) { c.StopTimeout = -time.Second }, "stop_timeout"},
 		{"bad port", func(c *Config) { c.Listeners[0].Port = 70000 }, "out of range"},
 		{"same port twice", func(c *Config) {
 			c.Listeners = []ListenerConfig{{Scheme: "netflow", Port: 2055}, {Scheme: "sflow", Port: 2055}}

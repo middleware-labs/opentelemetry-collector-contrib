@@ -298,3 +298,39 @@ func keys(m map[string]plog.LogRecord) []string {
 	}
 	return out
 }
+
+// An ipfix listener decodes IPFIX, and a buffer of 1 between the listener and
+// the aggregator slows the listener down without losing flows.
+func TestIPFIXSchemeWithSmallBuffer(t *testing.T) {
+	cfg := createDefaultConfig()
+	cfg.Listeners = []ListenerConfig{{Scheme: "ipfix", Hostname: "127.0.0.1", Port: freeUDPPort(t)}}
+	cfg.Aggregation.BufferSize = 1
+	r, sink := startReceiver(t, cfg, true, defaultTick)
+
+	var recs []record
+	for i := range 20 {
+		recs = append(recs, record{8: [4]byte{10, 0, 0, 1}, 12: [4]byte{10, 0, 0, 2}, 7: 40000 + i, 11: 53, 4: 17, 1: 10, 2: 1})
+	}
+	send(t, cfg.Listeners[0].Port, templatePacket(10, []tfield{{8, 4}, {12, 4}, {7, 2}, {11, 2}, {4, 1}, {1, 4}, {2, 4}}, recs...))
+	require.Eventually(t, func() bool { return r.agg.Received() == 20 }, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, r.Shutdown(t.Context()))
+
+	total := int64(0)
+	for _, lr := range allRecords(sink) {
+		total += intAttr(t, lr, "flow.io.bytes")
+		assert.Equal(t, "ipfix", strAttr(t, lr, "flow.type"))
+	}
+	assert.Equal(t, int64(200), total, "no flow is lost through a buffer of 1")
+}
+
+// Shutdown returns within stop_timeout even if a listener does not stop.
+func TestShutdownStopTimeout(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.StopTimeout = 50 * time.Millisecond
+	r, _ := startReceiver(t, cfg, true, defaultTick)
+	r.wg.Add(1) // a listener goroutine that never ends
+	defer r.wg.Done()
+	start := time.Now()
+	require.NoError(t, r.Shutdown(t.Context()))
+	assert.Less(t, time.Since(start), 2*time.Second)
+}

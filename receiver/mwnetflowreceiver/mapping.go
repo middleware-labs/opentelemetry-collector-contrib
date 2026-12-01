@@ -122,8 +122,8 @@ func validateMappings(scheme string, ms []MappingConfig) error {
 	if len(ms) == 0 {
 		return nil
 	}
-	if scheme != "netflow" {
-		return errors.New("mapping is only for NetFlow v9 / IPFIX (scheme netflow)")
+	if isSFlow(scheme) {
+		return errors.New("mapping is only for NetFlow v9 / IPFIX, not sFlow")
 	}
 	var errs []error
 	fields := map[uint16]bool{}

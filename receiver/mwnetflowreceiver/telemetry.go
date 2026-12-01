@@ -27,6 +27,7 @@ type telemetry struct {
 	packetsDropped metric.Int64Counter
 	decodeErrors   metric.Int64Counter
 	flowContexts   metric.Int64Gauge
+	bufferLength   metric.Int64Gauge
 }
 
 func newTelemetry(m metric.Meter) (*telemetry, error) {
@@ -47,10 +48,15 @@ func newTelemetry(m metric.Meter) (*telemetry, error) {
 		metric.WithDescription("Flow keys held by the aggregator."), metric.WithUnit("{key}"))
 	errs = append(errs, err)
 	t.flowContexts = g
+	b, err := m.Int64Gauge("otelcol_receiver_mwnetflow_buffer_length",
+		metric.WithDescription("Decoded flows waiting in the buffer for the aggregator (aggregation.buffer_size)."), metric.WithUnit("{record}"))
+	errs = append(errs, err)
+	t.bufferLength = b
 	return t, errors.Join(errs...)
 }
 
-func (t *telemetry) recordFlush(ctx context.Context, s flowagg.FlushStats) {
+func (t *telemetry) recordFlush(ctx context.Context, s flowagg.FlushStats, bufferLength int) {
+	t.bufferLength.Record(ctx, int64(bufferLength))
 	t.flowsFlushed.Add(ctx, int64(s.Flushed))
 	if s.DroppedByTopN > 0 {
 		t.flowsDropped.Add(ctx, int64(s.DroppedByTopN))

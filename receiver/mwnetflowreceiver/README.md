@@ -38,6 +38,8 @@ receivers:
     listeners:
       - scheme: netflow   # NetFlow v5, v9 and IPFIX on one port
         port: 2055
+      - scheme: ipfix     # same decoder, default port 4739
+
       - scheme: sflow
         port: 6343
     aggregation:
@@ -47,10 +49,10 @@ receivers:
 | Field | Default | Description |
 | --- | --- | --- |
 | `namespace` | `default` | Part of each exporter's device ID, `<namespace>:<exporter ip>`. This is the same `host.id` the `mwsnmp` receiver gives the device, so flows can be joined to its name and interfaces. Use the same namespace in both receivers. |
-| `listeners[].scheme` | — | `netflow` (v5, v9, IPFIX) or `sflow`. |
+| `listeners[].scheme` | — | `netflow` (v5, v9, IPFIX), `ipfix` (the same decoder; only the default port differs) or `sflow`. The Datadog agent's `flow_type` names `netflow5`, `netflow9` and `sflow5` are accepted too. |
 | `listeners[].hostname` | all addresses | Address to bind. |
-| `listeners[].port` | `2055` netflow, `6343` sflow | UDP port. |
-| `listeners[].sockets` / `workers` / `queue_size` | `1` / `2` / `1000` | goflow2 listener settings, as in the upstream receiver. Raise `sockets` and `workers` for high rates. |
+| `listeners[].port` | `2055` netflow, `4739` ipfix, `6343` sflow | UDP port. These are the Datadog agent's defaults. |
+| `listeners[].sockets` / `workers` / `queue_size` | `1` / `1` / `1000` | goflow2 listener settings. `workers` defaults to 1, as in the Datadog agent. Raise `sockets` and `workers` for high rates. |
 | `listeners[].namespace` | `namespace` | Per-listener override. |
 | `listeners[].enable_biflow_parsing` | `false` | Split a bidirectional NetFlow v9 / IPFIX record into two flows. See [Bidirectional records](#bidirectional-records). |
 | `listeners[].mapping` | none | Collect more NetFlow v9 / IPFIX fields. See [Extra fields](#extra-fields-mapping). |
@@ -60,7 +62,9 @@ receivers:
 | `aggregation.port_rollup_disabled` | `false` | Turn port rollup off. |
 | `aggregation.rollup_tracker_refresh_interval` | `5m` | Ports not seen for one to two of these intervals are forgotten by the rollup. |
 | `aggregation.max_flows_per_flush_interval` | `0` (all) | Top-N by bytes per flush interval. |
+| `aggregation.buffer_size` | `10000` | Decoded flows queued between the listeners and the aggregator, as the Datadog agent's `aggregator_buffer_size`. When it is full, the listeners wait, and their `queue_size` queues fill and drop packets (`packets_dropped`). |
 | `reverse_dns_enrichment_enabled` | `false` | Resolve private source and destination addresses to hostnames. See [Reverse DNS](#reverse-dns). |
+| `stop_timeout` | `5s` | How long shutdown waits for the listeners to stop, as the Datadog agent's `stop_timeout`. After it, shutdown continues: packets still being decoded are dropped, and the flows already held are sent. |
 
 ### When records are sent
 
@@ -187,6 +191,7 @@ A lookup never delays a flow: a name that is not known yet is simply absent from
 | `otelcol_receiver_mwnetflow_packets_dropped` | Packets dropped because a listener queue was full |
 | `otelcol_receiver_mwnetflow_decode_errors` | Undecodable packets, by `kind` (`template_not_found` is expected until a v9 / IPFIX exporter sends its template) |
 | `otelcol_receiver_mwnetflow_flow_contexts` | Flow keys held |
+| `otelcol_receiver_mwnetflow_buffer_length` | Decoded flows waiting in the buffer. Close to `buffer_size` means the aggregator cannot keep up. |
 
 ## Trying it without a collector
 
