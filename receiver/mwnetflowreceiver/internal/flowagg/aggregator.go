@@ -36,6 +36,10 @@ type Config struct {
 	// Jitter spreads the first send of a new key over the flush interval, so
 	// keys first seen together are not all sent together. Tests turn it off.
 	Jitter bool
+	// OnNewKey, when set, is called with the first record of each new key,
+	// outside the aggregator's lock. Reverse DNS uses it to start lookups
+	// early, as the Datadog agent does.
+	OnNewKey func(*Flow)
 }
 
 // FlushStats describes one flush, for the receiver's own telemetry.
@@ -108,7 +112,6 @@ func (a *Aggregator) Add(f *Flow) {
 
 	k := f.key()
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	ctx, ok := a.flows[k]
 	switch {
 	case !ok:
@@ -119,6 +122,10 @@ func (a *Aggregator) Add(f *Flow) {
 		a.flows[k] = ctx
 	default:
 		ctx.flow.merge(f)
+	}
+	a.mu.Unlock()
+	if !ok && a.cfg.OnNewKey != nil {
+		a.cfg.OnNewKey(f)
 	}
 }
 

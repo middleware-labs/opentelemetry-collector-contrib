@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/open-telemetry/opentelemetry-collector-contrib/receiver/mwnetflowreceiver/internal/flowagg"
+	"github.com/open-telemetry/opentelemetry-collector-contrib/receiver/mwnetflowreceiver/internal/rdns"
 )
 
 // The receiver: UDP listeners decode flows with goflow2 (as the upstream
@@ -36,6 +38,8 @@ type netflowReceiver struct {
 	logger   *zap.Logger
 	next     consumer.Logs
 	agg      *flowagg.Aggregator
+	rdns     *rdns.Resolver // nil unless reverse DNS enrichment is on
+	lookup   rdns.LookupFunc
 	tel      *telemetry
 	jitter   bool // off in tests, for a predictable first send
 	tick     time.Duration
@@ -62,12 +66,18 @@ func newReceiver(cfg Config, set receiver.Settings, next consumer.Logs) (*netflo
 		tel:    tel,
 		jitter: true,
 		tick:   defaultTick,
+		lookup: net.DefaultResolver.LookupAddr,
 	}, nil
 }
 
 func (r *netflowReceiver) aggConfig() flowagg.Config {
 	a := r.cfg.Aggregation
+	var onNewKey func(*flowagg.Flow)
+	if r.rdns != nil {
+		onNewKey = func(f *flowagg.Flow) { r.rdns.Prefetch(f.SrcAddr, f.DstAddr) }
+	}
 	return flowagg.Config{
+		OnNewKey:                 onNewKey,
 		FlushInterval:            a.FlushInterval,
 		Tick:                     r.tick,
 		FlowContextTTL:           a.FlowContextTTL,
@@ -83,6 +93,10 @@ func (r *netflowReceiver) Start(context.Context, component.Host) error {
 	// The listeners outlive Start's context, so they get their own.
 	var ctx context.Context
 	ctx, r.cancel = context.WithCancel(context.Background())
+	if r.cfg.ReverseDNSEnrichmentEnabled {
+		r.rdns = rdns.New(rdns.Config{Lookup: r.lookup})
+		r.rdns.Start()
+	}
 	r.agg = flowagg.New(r.aggConfig(), r.send)
 
 	for _, l := range r.cfg.Listeners {
@@ -90,6 +104,9 @@ func (r *netflowReceiver) Start(context.Context, component.Host) error {
 		if err != nil {
 			r.stopListeners()
 			r.cancel()
+			if r.rdns != nil {
+				r.rdns.Stop()
+			}
 			return fmt.Errorf("listener %s %s:%d: %w", l.Scheme, l.Hostname, l.Port, err)
 		}
 		r.udp = append(r.udp, u)
@@ -113,6 +130,7 @@ func (r *netflowReceiver) startListener(ctx context.Context, l ListenerConfig) (
 	pipeCfg := &utils.PipeConfig{Producer: &aggProducer{
 		wrapped:   proto,
 		namespace: l.Namespace,
+		biflow:    l.EnableBiflowParsing,
 		agg:       r.agg,
 		logger:    r.logger,
 		tel:       r.tel,
@@ -154,6 +172,9 @@ func (r *netflowReceiver) Shutdown(context.Context) error {
 		if r.started {
 			r.agg.Stop(true)
 		}
+		if r.rdns != nil {
+			r.rdns.Stop()
+		}
 	})
 	return nil
 }
@@ -174,9 +195,17 @@ func (r *netflowReceiver) send(flushTime time.Time, flows []*flowagg.Flow, stats
 	if len(flows) == 0 {
 		return
 	}
-	if err := r.next.ConsumeLogs(ctx, buildLogs(flushTime, flows)); err != nil {
+	if err := r.next.ConsumeLogs(ctx, buildLogs(flushTime, flows, r.hostname)); err != nil {
 		r.logger.Error("Failed to send flows", zap.Int("flows", len(flows)), zap.Error(err))
 	}
+}
+
+// hostname returns the cached reverse DNS name of an address, or "".
+func (r *netflowReceiver) hostname(a netip.Addr) string {
+	if r.rdns == nil {
+		return ""
+	}
+	return r.rdns.Hostname(a)
 }
 
 // handleErrors logs listener errors without stopping the receiver: a bad
@@ -218,6 +247,7 @@ func (d dropLogger) Dropped(utils.Message) {
 type aggProducer struct {
 	wrapped   producer.ProducerInterface
 	namespace string
+	biflow    bool
 	agg       *flowagg.Aggregator
 	logger    *zap.Logger
 	tel       *telemetry
@@ -233,12 +263,23 @@ func (p *aggProducer) Produce(msg any, args *producer.ProduceArgs) (set []produc
 	if err != nil {
 		return set, err
 	}
-	for _, m := range set {
+	// Fields goflow2 v2 does not decode (direction, biflow counts), one entry
+	// per message.
+	extras := packetExtras(msg)
+	for i, m := range set {
 		pm, ok := m.(*protoproducer.ProtoProducerMessage)
 		if !ok {
 			continue
 		}
-		p.agg.Add(convertFlow(pm, p.namespace))
+		f := convertFlow(pm, p.namespace)
+		var rev *flowagg.Flow
+		if i < len(extras) {
+			rev = applyExtras(f, extras[i], p.biflow)
+		}
+		p.agg.Add(f)
+		if rev != nil {
+			p.agg.Add(rev)
+		}
 	}
 	p.tel.flowsReceived.Add(context.Background(), int64(len(set)))
 	return set, nil

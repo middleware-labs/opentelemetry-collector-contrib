@@ -11,6 +11,10 @@ This product contains code adapted from the Datadog Agent.
    internal/flowagg/portrollup.go   from comp/netflow/portrollup
    internal/flowagg/topn.go         from comp/netflow/topn
    internal/flowagg/flow.go         from comp/netflow/common/flow.go
+   extras.go                        flow direction and biflow split, from
+                                    comp/netflow/goflowlib (convert.go
+                                    splitBiflow, netflowstate biflow mappings)
+   internal/rdns/rdns.go            design and defaults of comp/rdnsquerier
 
    Source: https://github.com/DataDog/datadog-agent
    License: Apache License, Version 2.0

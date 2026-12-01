@@ -46,15 +46,20 @@ func main() {
 	records := flag.Bool("records", false, "print every merged flow as a JSON line")
 	duration := flag.Duration("duration", 0, "stop after this long (0: until interrupted)")
 	debug := flag.Bool("debug", false, "receiver debug logs")
+	rdns := flag.Bool("rdns", false, "reverse DNS enrichment of private addresses")
+	biflow := flag.Bool("biflow", false, "split bidirectional NetFlow v9 / IPFIX records")
 	flag.Parse()
 
-	if err := run(*listen, *scheme, *flush, *namespace, *topN, *records, *duration, *debug); err != nil {
+	opts := options{rdns: *rdns, biflow: *biflow}
+	if err := run(*listen, *scheme, *flush, *namespace, *topN, *records, *duration, *debug, opts); err != nil {
 		fmt.Fprintln(os.Stderr, "netflowprobe:", err)
 		os.Exit(1)
 	}
 }
 
-func run(listen, scheme string, flush time.Duration, namespace string, topN int, printRecords bool, duration time.Duration, debug bool) error {
+type options struct{ rdns, biflow bool }
+
+func run(listen, scheme string, flush time.Duration, namespace string, topN int, printRecords bool, duration time.Duration, debug bool, opts options) error {
 	host, portStr, err := net.SplitHostPort(listen)
 	if err != nil {
 		return err
@@ -66,16 +71,19 @@ func run(listen, scheme string, flush time.Duration, namespace string, topN int,
 
 	f := mwnetflowreceiver.NewFactory()
 	cm := map[string]any{
-		"namespace": namespace,
-		"listeners": []any{map[string]any{"scheme": scheme, "hostname": host, "port": port}},
+		"namespace":                      namespace,
+		"reverse_dns_enrichment_enabled": opts.rdns,
+		"listeners": []any{map[string]any{
+			"scheme": scheme, "hostname": host, "port": port, "enable_biflow_parsing": opts.biflow,
+		}},
 		"aggregation": map[string]any{
 			"flush_interval":               flush.String(),
 			"max_flows_per_flush_interval": topN,
 		},
 	}
 	cfg := f.CreateDefaultConfig()
-	if err := confmap.NewFromStringMap(cm).Unmarshal(cfg); err != nil {
-		return err
+	if uErr := confmap.NewFromStringMap(cm).Unmarshal(cfg); uErr != nil {
+		return uErr
 	}
 
 	logCfg := zap.NewProductionConfig()

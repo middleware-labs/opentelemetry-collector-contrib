@@ -52,12 +52,14 @@ receivers:
 | `listeners[].port` | `2055` netflow, `6343` sflow | UDP port. |
 | `listeners[].sockets` / `workers` / `queue_size` | `1` / `2` / `1000` | goflow2 listener settings, as in the upstream receiver. Raise `sockets` and `workers` for high rates. |
 | `listeners[].namespace` | `namespace` | Per-listener override. |
+| `listeners[].enable_biflow_parsing` | `false` | Split a bidirectional NetFlow v9 / IPFIX record into two flows. See [Bidirectional records](#bidirectional-records). |
 | `aggregation.flush_interval` | `5m` | How often each flow key is sent. At least `10s`. |
 | `aggregation.flow_context_ttl` | `flush_interval` | How long an idle key is remembered after its last send. |
 | `aggregation.port_rollup_threshold` | `10` | Ports per peer before a port is rolled up to `-1`. |
 | `aggregation.port_rollup_disabled` | `false` | Turn port rollup off. |
 | `aggregation.rollup_tracker_refresh_interval` | `5m` | Ports not seen for one to two of these intervals are forgotten by the rollup. |
 | `aggregation.max_flows_per_flush_interval` | `0` (all) | Top-N by bytes per flush interval. |
+| `reverse_dns_enrichment_enabled` | `false` | Resolve private source and destination addresses to hostnames. See [Reverse DNS](#reverse-dns). |
 
 ### When records are sent
 
@@ -84,6 +86,8 @@ One log record per merged flow:
 | `flow.io.bytes`, `flow.io.packets` | int | **Sampled** counts, summed over the window. Not multiplied by the sampling rate. |
 | `flow.sampling_rate` | int | Sampling rate announced by the exporter (NetFlow v5 header, v9 / IPFIX option records, sFlow). `0` when none was announced. The backend multiplies: `bytes × max(sampling_rate, 1)`. |
 | `flow.type` | string | `netflow_v5`, `netflow_v9`, `ipfix`, `sflow_5` |
+| `flow.direction` | string | `ingress` or `egress`, from NetFlow v9 / IPFIX field 61 (flowDirection). Records without it (NetFlow v5, sFlow) are `ingress`, as in the Datadog agent. |
+| `source.reverse_dns_hostname`, `destination.reverse_dns_hostname` | string | PTR name of a private address, with reverse DNS enrichment on and once the lookup has answered |
 | `flow.start`, `flow.end` | int | Unix ns: earliest start and latest end of the merged records |
 | `flow.exporter.address` | string | Exporter (router) IP |
 | `flow.namespace` | string | Namespace |
@@ -96,9 +100,37 @@ One log record per merged flow:
 | `flow.next_hop` | string | Next hop, when set |
 | `flow.sequence_num` | int | Highest exporter sequence number seen |
 
-A flow key is the namespace, exporter, source and destination address and port, IP protocol, ToS and input interface. This is the Datadog agent's key.
+A flow key is the namespace, exporter, source and destination address and port, IP protocol, ToS and input interface (the Datadog agent's key), plus the direction. With the direction in the key, the ingress and egress records of one 5-tuple stay two flows. Without it, the merged flow would take the first record's direction.
 
 Device and interface names, geo-IP and ASN are not added here. The backend adds them when the record arrives, looked up by `flow.device.id` and `flow.in_if` / `flow.out_if`, as Datadog's backend does.
+
+### Bidirectional records
+
+Some exporters, for example Cisco ASA NSEL, send one record for both directions of a connection. The record carries the initiator's and the responder's counts:
+- bytes: IPFIX fields 231 and 232;
+- packets: fields 298 and 299.
+
+With `enable_biflow_parsing`, the record becomes two flows, as with the Datadog agent's option of the same name:
+
+```
+10.0.0.5:51000 -> 1.1.1.1:443    2,000 bytes   (initiator; direction from the record)
+1.1.1.1:443    -> 10.0.0.5:51000 90,000 bytes  (responder; egress, addresses, ports and interfaces swapped)
+```
+
+There is no reverse flow when the responder sent nothing.
+
+### Reverse DNS
+
+With `reverse_dns_enrichment_enabled`, the receiver looks up the PTR name of each **private** source and destination address, through the host's resolver. This follows the Datadog agent's `rdnsquerier` and its defaults:
+
+| Rule | Value |
+| --- | --- |
+| Addresses looked up | private only. Only the local network's DNS knows them; public names are left to the backend. |
+| When | in the background, when a flow key is first seen, so the name is usually known by the key's first send |
+| Cache | 24 h, at most 1,000,000 addresses. A "no PTR record" answer is cached too. A failed lookup is retried after 5 min and keeps the previous name. |
+| Rate | at most 1,000 lookups per second; 10 workers; queue of 5,000 (lookups beyond it are dropped and retried later) |
+
+A lookup never delays a flow: a name that is not known yet is simply absent from that record.
 
 ## Telemetry
 
@@ -114,14 +146,13 @@ Device and interface names, geo-IP and ASN are not added here. The backend adds 
 ## Trying it without a collector
 
 ```sh
-go run ./cmd/netflowprobe -listen 0.0.0.0:2055 -flush 1m -records
+go run ./cmd/netflowprobe -listen 0.0.0.0:2055 -flush 1m -records [-rdns] [-biflow]
 ```
 
 It prints one line per flush: records, bytes, sampling-adjusted bytes, rolled-up records and raw flows received. With `-records` it also prints each merged flow as JSON.
 
 ## Not done yet
 
-- Flow direction (IPFIX field 61) is not decoded; goflow2 v2 does not map it by default.
-- Bidirectional IPFIX records (RFC 5103) are not split into two flows, unlike the Datadog agent.
-- No reverse DNS of private IPs. The Datadog agent does it here, because only the local network can resolve them.
+- Extra NetFlow v9 / IPFIX fields (the Datadog agent's `listeners[].mapping`).
 - Exporter inventory (Datadog's `netflow_exporters` metadata) is not sent. The backend can derive it from `flow.exporter.address`.
+- RFC 5103 biflows (reverse elements under PEN 29305) are not split. Like the Datadog agent, only the initiator / responder fields are used.

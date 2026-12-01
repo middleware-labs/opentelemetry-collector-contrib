@@ -16,12 +16,21 @@ import "net/netip"
 // side used too many different ports with one peer to keep them apart.
 const EphemeralPort int32 = -1
 
+// Flow directions, as NetFlow v9 / IPFIX field 61 (flowDirection) encodes
+// them. Records without the field (NetFlow v5, sFlow) are ingress, as in the
+// Datadog agent.
+const (
+	DirectionIngress uint32 = 0
+	DirectionEgress  uint32 = 1
+)
+
 // Flow is one flow record, as decoded or as merged over a window.
 type Flow struct {
 	Namespace    string
 	Type         string // netflow_v5, netflow_v9, ipfix, sflow_5
 	SequenceNum  uint32
 	SamplingRate uint64
+	Direction    uint32 // DirectionIngress or DirectionEgress
 
 	Exporter netip.Addr
 
@@ -52,11 +61,14 @@ type Flow struct {
 	NextHop netip.Addr
 }
 
-// key holds the fields that make two records the same flow. They are the
-// Datadog agent's aggregation fields; a comparable struct is used instead of a
-// hash so two different flows can never be merged by a hash collision.
+// key holds the fields that make two records the same flow: the Datadog
+// agent's aggregation fields plus the direction, so an ingress and an egress
+// record of the same 5-tuple stay apart instead of taking the first one's
+// direction. A comparable struct is used instead of a hash so two different
+// flows can never be merged by a hash collision.
 type key struct {
 	namespace  string
+	direction  uint32
 	exporter   netip.Addr
 	srcAddr    netip.Addr
 	dstAddr    netip.Addr
@@ -70,6 +82,7 @@ type key struct {
 func (f *Flow) key() key {
 	return key{
 		namespace:  f.Namespace,
+		direction:  f.Direction,
 		exporter:   f.Exporter,
 		srcAddr:    f.SrcAddr,
 		dstAddr:    f.DstAddr,

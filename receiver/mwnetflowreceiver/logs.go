@@ -42,6 +42,12 @@ const (
 	attrSrcMask      = "flow.src_mask"
 	attrDstMask      = "flow.dst_mask"
 	attrNextHop      = "flow.next_hop"
+	attrDirection    = "flow.direction"
+
+	// Reverse DNS names of private addresses, under the Datadog agent's
+	// field names (source.reverse_dns_hostname in its payload).
+	attrSourceHostname      = "source.reverse_dns_hostname"
+	attrDestinationHostname = "destination.reverse_dns_hostname"
 
 	attrExporterAddress = "flow.exporter.address"
 	attrNamespace       = "flow.namespace"
@@ -59,7 +65,10 @@ const (
 //
 // The timestamp is the flush time: the record covers the traffic of the flow
 // key since its previous flush, from flow.start to flow.end.
-func buildLogs(flushTime time.Time, flows []*flowagg.Flow) plog.Logs {
+//
+// hostname returns the reverse DNS name of an address, or "" (it is only set
+// when reverse DNS enrichment is on).
+func buildLogs(flushTime time.Time, flows []*flowagg.Flow, hostname func(netip.Addr) string) plog.Logs {
 	logs := plog.NewLogs()
 	sl := logs.ResourceLogs().AppendEmpty().ScopeLogs().AppendEmpty()
 	sl.Scope().SetName(scopeName)
@@ -86,6 +95,7 @@ func buildLogs(flushTime time.Time, flows []*flowagg.Flow) plog.Logs {
 		a.PutInt(attrPackets, int64(f.Packets))
 		a.PutInt(attrSamplingRate, int64(f.SamplingRate))
 		a.PutStr(attrType, f.Type)
+		a.PutStr(attrDirection, directionName(f.Direction))
 		a.PutInt(attrStart, int64(f.StartNs))
 		a.PutInt(attrEnd, int64(f.EndNs))
 		a.PutInt(attrSequenceNum, int64(f.SequenceNum))
@@ -100,12 +110,30 @@ func buildLogs(flushTime time.Time, flows []*flowagg.Flow) plog.Logs {
 			a.PutStr(attrNextHop, f.NextHop.String())
 		}
 
+		if hostname != nil {
+			if h := hostname(f.SrcAddr); h != "" {
+				a.PutStr(attrSourceHostname, h)
+			}
+			if h := hostname(f.DstAddr); h != "" {
+				a.PutStr(attrDestinationHostname, h)
+			}
+		}
+
 		exporter := addrString(f.Exporter)
 		a.PutStr(attrExporterAddress, exporter)
 		a.PutStr(attrNamespace, f.Namespace)
 		a.PutStr(attrDeviceID, f.Namespace+":"+exporter)
 	}
 	return logs
+}
+
+// directionName maps field 61's values as the Datadog agent does: 1 is
+// egress, anything else ingress.
+func directionName(d uint32) string {
+	if d == flowagg.DirectionEgress {
+		return "egress"
+	}
+	return "ingress"
 }
 
 func addrString(a netip.Addr) string {

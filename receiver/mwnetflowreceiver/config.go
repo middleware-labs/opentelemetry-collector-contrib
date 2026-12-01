@@ -42,6 +42,12 @@ type Config struct {
 	Listeners []ListenerConfig `mapstructure:"listeners"`
 
 	Aggregation AggregationConfig `mapstructure:"aggregation"`
+
+	// ReverseDNSEnrichmentEnabled resolves private source and destination
+	// addresses to hostnames (PTR lookups through the host's resolver, cached
+	// for 24 h, at most 1000 lookups per second), as the Datadog agent's
+	// reverse_dns_enrichment_enabled does. Public addresses are not looked up.
+	ReverseDNSEnrichmentEnabled bool `mapstructure:"reverse_dns_enrichment_enabled"`
 }
 
 // ListenerConfig is one UDP listener.
@@ -54,6 +60,11 @@ type ListenerConfig struct {
 	Workers   int    `mapstructure:"workers"`
 	QueueSize int    `mapstructure:"queue_size"`
 	Namespace string `mapstructure:"namespace"`
+	// EnableBiflowParsing splits a bidirectional NetFlow v9 / IPFIX record
+	// (initiator and responder octets, fields 231/232 and packets 298/299, as
+	// Cisco ASA NSEL sends) into two flows, one per direction, as the Datadog
+	// agent's enable_biflow_parsing does.
+	EnableBiflowParsing bool `mapstructure:"enable_biflow_parsing"`
 }
 
 // AggregationConfig sets how flows are merged before they are sent.
