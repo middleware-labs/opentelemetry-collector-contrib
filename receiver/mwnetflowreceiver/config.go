@@ -65,6 +65,8 @@ type ListenerConfig struct {
 	// Cisco ASA NSEL sends) into two flows, one per direction, as the Datadog
 	// agent's enable_biflow_parsing does.
 	EnableBiflowParsing bool `mapstructure:"enable_biflow_parsing"`
+	// Mapping collects more NetFlow v9 / IPFIX fields (see MappingConfig).
+	Mapping []MappingConfig `mapstructure:"mapping"`
 }
 
 // AggregationConfig sets how flows are merged before they are sent.
@@ -100,8 +102,10 @@ func createDefaultConfig() *Config {
 	}
 }
 
-// applyDefaults fills in what was left empty.
-func (cfg *Config) applyDefaults() {
+// applyDefaults fills in what was left empty. It returns warnings to log, for
+// mapping types it had to change.
+func (cfg *Config) applyDefaults() []string {
+	var warnings []string
 	if cfg.Namespace == "" {
 		cfg.Namespace = defaultNamespace
 	}
@@ -122,6 +126,9 @@ func (cfg *Config) applyDefaults() {
 		if l.Namespace == "" {
 			l.Namespace = cfg.Namespace
 		}
+		for _, w := range applyMappingDefaults(l.Mapping) {
+			warnings = append(warnings, fmt.Sprintf("listeners[%d]: %s", i, w))
+		}
 	}
 	a := &cfg.Aggregation
 	if a.FlushInterval == 0 {
@@ -136,6 +143,7 @@ func (cfg *Config) applyDefaults() {
 	if a.RollupTrackerRefreshInterval == 0 {
 		a.RollupTrackerRefreshInterval = defaultRollupTrackerRefresh
 	}
+	return warnings
 }
 
 // Validate checks the configuration.
@@ -159,6 +167,9 @@ func (cfg *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("listeners[%d]: sockets, workers and queue_size must not be negative", i))
 		}
 		if err := validateNamespace(l.Namespace); err != nil {
+			errs = append(errs, fmt.Errorf("listeners[%d]: %w", i, err))
+		}
+		if err := validateMappings(l.Scheme, l.Mapping); err != nil {
 			errs = append(errs, fmt.Errorf("listeners[%d]: %w", i, err))
 		}
 		addr := fmt.Sprintf("%s:%d", l.Hostname, l.Port)

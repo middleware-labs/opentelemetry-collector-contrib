@@ -51,9 +51,12 @@ type netflowReceiver struct {
 }
 
 func newReceiver(cfg Config, set receiver.Settings, next consumer.Logs) (*netflowReceiver, error) {
-	cfg.applyDefaults()
+	warnings := cfg.applyDefaults()
 	if err := cfg.Validate(); err != nil {
 		return nil, err
+	}
+	for _, w := range warnings {
+		set.Logger.Warn(w)
 	}
 	tel, err := newTelemetry(set.MeterProvider.Meter(scopeName))
 	if err != nil {
@@ -131,6 +134,7 @@ func (r *netflowReceiver) startListener(ctx context.Context, l ListenerConfig) (
 		wrapped:   proto,
 		namespace: l.Namespace,
 		biflow:    l.EnableBiflowParsing,
+		mapping:   mappingByField(l.Mapping),
 		agg:       r.agg,
 		logger:    r.logger,
 		tel:       r.tel,
@@ -248,6 +252,7 @@ type aggProducer struct {
 	wrapped   producer.ProducerInterface
 	namespace string
 	biflow    bool
+	mapping   map[uint16]*MappingConfig
 	agg       *flowagg.Aggregator
 	logger    *zap.Logger
 	tel       *telemetry
@@ -265,7 +270,7 @@ func (p *aggProducer) Produce(msg any, args *producer.ProduceArgs) (set []produc
 	}
 	// Fields goflow2 v2 does not decode (direction, biflow counts), one entry
 	// per message.
-	extras := packetExtras(msg)
+	extras := packetExtras(msg, p.mapping)
 	for i, m := range set {
 		pm, ok := m.(*protoproducer.ProtoProducerMessage)
 		if !ok {
@@ -283,6 +288,17 @@ func (p *aggProducer) Produce(msg any, args *producer.ProduceArgs) (set []produc
 	}
 	p.tel.flowsReceived.Add(context.Background(), int64(len(set)))
 	return set, nil
+}
+
+func mappingByField(ms []MappingConfig) map[uint16]*MappingConfig {
+	if len(ms) == 0 {
+		return nil
+	}
+	out := make(map[uint16]*MappingConfig, len(ms))
+	for i := range ms {
+		out[ms[i].Field] = &ms[i]
+	}
+	return out
 }
 
 // Commit returns the decoded messages to goflow2's pool. convertFlow copied

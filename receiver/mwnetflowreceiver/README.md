@@ -53,6 +53,7 @@ receivers:
 | `listeners[].sockets` / `workers` / `queue_size` | `1` / `2` / `1000` | goflow2 listener settings, as in the upstream receiver. Raise `sockets` and `workers` for high rates. |
 | `listeners[].namespace` | `namespace` | Per-listener override. |
 | `listeners[].enable_biflow_parsing` | `false` | Split a bidirectional NetFlow v9 / IPFIX record into two flows. See [Bidirectional records](#bidirectional-records). |
+| `listeners[].mapping` | none | Collect more NetFlow v9 / IPFIX fields. See [Extra fields](#extra-fields-mapping). |
 | `aggregation.flush_interval` | `5m` | How often each flow key is sent. At least `10s`. |
 | `aggregation.flow_context_ttl` | `flush_interval` | How long an idle key is remembered after its last send. |
 | `aggregation.port_rollup_threshold` | `10` | Ports per peer before a port is rolled up to `-1`. |
@@ -119,6 +120,50 @@ With `enable_biflow_parsing`, the record becomes two flows, as with the Datadog 
 
 There is no reverse flow when the responder sent nothing.
 
+### Extra fields (mapping)
+
+By default only the standard fields are read: addresses, ports, bytes, interfaces and so on. A NetFlow v9 / IPFIX record can carry many more. `mapping` adds them, as the Datadog agent's option of the same name does:
+
+```yaml
+listeners:
+  - scheme: netflow
+    mapping:
+      - field: 95                    # IANA element ID: applicationId
+        destination: application_id  # attribute name
+        type: integer
+      - field: 82                    # interfaceName
+        destination: interface_name
+        type: string
+```
+
+Every flow from that listener then also has `application_id` and `interface_name`.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `field` | — | Element ID. Enterprise (PEN) fields are not supported, as in the Datadog agent. |
+| `destination` | — | Attribute name. It may not be one of the receiver's own attributes, except the Datadog default field names below. |
+| `type` | `hex` | `integer`, `string` (trailing NUL bytes removed) or `hex` (raw bytes as a hex string). |
+| `endianness` | `big` | For `integer`: `big` or `little`. |
+
+**Overriding a built-in value.** A `destination` that is one of the Datadog default field names replaces that value instead of adding an attribute. The names are:
+- `source.ip`, `source.port`, `source.mask`
+- `destination.ip`, `destination.port`, `destination.mask`
+- `bytes`, `packets`, `start`, `end` (seconds), `direction`
+- `ip_protocol`, `ether_type`, `tcp_flags`, `tos`
+- `ingress.interface`, `egress.interface`
+- `exporter.ip`, `next_hop.ip`
+
+Example: an exporter that puts the real server port in field 228:
+
+```yaml
+      - field: 228
+        destination: destination.port
+```
+
+These fields keep their own type (`integer`, or `hex` for addresses). A different `type` is replaced, with a warning. They are applied before merging, so they change the flow key.
+
+Mapped fields are not part of the flow key: when records merge, the first value of each field is kept, as in the Datadog agent.
+
 ### Reverse DNS
 
 With `reverse_dns_enrichment_enabled`, the receiver looks up the PTR name of each **private** source and destination address, through the host's resolver. This follows the Datadog agent's `rdnsquerier` and its defaults:
@@ -151,8 +196,14 @@ go run ./cmd/netflowprobe -listen 0.0.0.0:2055 -flush 1m -records [-rdns] [-bifl
 
 It prints one line per flush: records, bytes, sampling-adjusted bytes, rolled-up records and raw flows received. With `-records` it also prints each merged flow as JSON.
 
-## Not done yet
+## Future improvements
 
-- Extra NetFlow v9 / IPFIX fields (the Datadog agent's `listeners[].mapping`).
-- Exporter inventory (Datadog's `netflow_exporters` metadata) is not sent. The backend can derive it from `flow.exporter.address`.
-- RFC 5103 biflows (reverse elements under PEN 29305) are not split. Like the Datadog agent, only the initiator / responder fields are used.
+- **Exporter list.** The Datadog agent also sends, with each flush, the list of exporters (routers) it got flows from: ID `<namespace>:<ip>:<flow type>`, IP and flow type. They go to the device metadata intake, so its Devices page can show "this device sends NetFlow", even for a router SNMP does not poll. Example:
+
+  ```json
+  "netflow_exporters": [{"id": "default:172.30.0.2:netflow5", "ip_address": "172.30.0.2", "flow_type": "netflow5"}]
+  ```
+
+  This receiver does not send it. Every flow record already carries `flow.exporter.address`, `flow.type` and `flow.device.id`, so the backend can keep an exporters table from the flows, for example by upserting a row the first time it sees a `flow.device.id` and refreshing a "last seen" time. If the backend needs it from the agent instead, the receiver could send one entity event per exporter per flush, like the `mwsnmp` receiver's inventory records.
+- **RFC 5103 biflows.** These use reverse elements under PEN 29305 and are not split. Like the Datadog agent, only the initiator / responder fields (231/232/298/299) are used.
+- **Enterprise (PEN) fields in `mapping`.** Not supported, as in the Datadog agent.

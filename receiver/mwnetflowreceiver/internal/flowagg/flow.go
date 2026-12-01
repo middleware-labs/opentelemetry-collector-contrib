@@ -59,6 +59,11 @@ type Flow struct {
 	SrcMask uint32
 	DstMask uint32
 	NextHop netip.Addr
+
+	// Extra holds the values of mapped NetFlow v9 / IPFIX fields, by
+	// attribute name: int64 or string. Not part of the key; when records
+	// merge, the first value of each field is kept, as in the Datadog agent.
+	Extra map[string]any
 }
 
 // key holds the fields that make two records the same flow: the Datadog
@@ -104,6 +109,14 @@ func (f *Flow) merge(other *Flow) {
 	f.TCPFlags |= other.TCPFlags
 	if f.SamplingRate == 0 {
 		f.SamplingRate = other.SamplingRate
+	}
+	for k, v := range other.Extra {
+		if f.Extra == nil {
+			f.Extra = make(map[string]any, len(other.Extra))
+		}
+		if _, ok := f.Extra[k]; !ok {
+			f.Extra[k] = v
+		}
 	}
 }
 

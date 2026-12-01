@@ -6,6 +6,8 @@
 package mwnetflowreceiver // import "github.com/open-telemetry/opentelemetry-collector-contrib/receiver/mwnetflowreceiver"
 
 import (
+	"bytes"
+
 	"github.com/netsampler/goflow2/v2/decoders/netflow"
 
 	"github.com/open-telemetry/opentelemetry-collector-contrib/receiver/mwnetflowreceiver/internal/flowagg"
@@ -30,13 +32,17 @@ type recordExtras struct {
 	initPackets, respPackets       uint64
 	hasInitOctets, hasRespOctets   bool
 	hasInitPackets, hasRespPackets bool
+	mapped                         []mappedValue
 }
 
 // packetExtras reads the extra fields of every data record of a NetFlow v9 or
 // IPFIX packet, in packet order. goflow2 makes one flow message per data
 // record in that same order, so extras[i] belongs to message i. Other packet
 // types have no such fields and return nil.
-func packetExtras(msg any) []recordExtras {
+//
+// mapping lists the extra fields configured for the listener; their bytes are
+// copied, as the packet buffer is reused once the packet is decoded.
+func packetExtras(msg any, mapping map[uint16]*MappingConfig) []recordExtras {
 	var flowSets []any
 	switch p := msg.(type) {
 	case *netflow.NFv9Packet:
@@ -61,6 +67,9 @@ func packetExtras(msg any) []recordExtras {
 				v, ok := df.Value.([]byte)
 				if !ok {
 					continue
+				}
+				if m, ok := mapping[df.Type]; ok {
+					e.mapped = append(e.mapped, mappedValue{cfg: m, raw: bytes.Clone(v)})
 				}
 				switch df.Type {
 				case fieldFlowDirection:
@@ -93,10 +102,12 @@ func beUint(b []byte) uint64 {
 	return n
 }
 
-// applyExtras sets the flow's direction and, with biflow parsing on, splits a
+// applyExtras sets the flow's direction and mapped fields and, with biflow
+// parsing on, splits a
 // bidirectional record into the initiator's flow and a reversed responder
 // flow, as the Datadog agent's splitBiflow does. It returns the reverse flow,
-// or nil.
+// or nil. The order is the Datadog agent's: field 61, then the mapping (which
+// may override it), then the split.
 //
 // Example: an ASA NSEL record 10.0.0.5:51000 -> 1.1.1.1:443 with initiator
 // octets 2,000 and responder octets 90,000 becomes
@@ -107,6 +118,7 @@ func applyExtras(f *flowagg.Flow, e recordExtras, biflow bool) *flowagg.Flow {
 	if e.hasDirection {
 		f.Direction = e.direction
 	}
+	applyMapped(f, e.mapped)
 	if !biflow || !e.hasInitOctets {
 		return nil
 	}
@@ -124,5 +136,6 @@ func applyExtras(f *flowagg.Flow, e recordExtras, biflow bool) *flowagg.Flow {
 	rev.InputInterface, rev.OutputInterface = f.OutputInterface, f.InputInterface
 	rev.Bytes, rev.Packets = e.respOctets, e.respPackets
 	rev.Direction = flowagg.DirectionEgress
+	rev.Extra = cloneExtra(f.Extra)
 	return &rev
 }

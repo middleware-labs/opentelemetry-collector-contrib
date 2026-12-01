@@ -119,6 +119,16 @@ func buildLogs(flushTime time.Time, flows []*flowagg.Flow, hostname func(netip.A
 			}
 		}
 
+		// Mapped fields; validation keeps them off the receiver's own names.
+		for k, v := range f.Extra {
+			switch v := v.(type) {
+			case int64:
+				a.PutInt(k, v)
+			case string:
+				a.PutStr(k, v)
+			}
+		}
+
 		exporter := addrString(f.Exporter)
 		a.PutStr(attrExporterAddress, exporter)
 		a.PutStr(attrNamespace, f.Namespace)

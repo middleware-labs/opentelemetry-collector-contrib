@@ -98,8 +98,9 @@ func templatePacket(version uint16, fields []tfield, recs ...record) []byte {
 
 var baseFields = []tfield{{8, 4}, {12, 4}, {7, 2}, {11, 2}, {4, 1}, {1, 4}, {2, 4}, {10, 2}, {14, 2}}
 
-func baseRecord(src, dst [4]byte, sport, dport, bytes, packets int) record {
-	return record{8: src, 12: dst, 7: sport, 11: dport, 4: 6, 1: bytes, 2: packets, 10: 3, 14: 4}
+// baseRecord is a TCP record from source port 51000.
+func baseRecord(src, dst [4]byte, dport, bytes, packets int) record {
+	return record{8: src, 12: dst, 7: 51000, 11: dport, 4: 6, 1: bytes, 2: packets, 10: 3, 14: 4}
 }
 
 // Field 61 sets flow.direction; records without it are ingress. The direction
@@ -112,9 +113,9 @@ func TestDirectionFromField61(t *testing.T) {
 			r, sink := startReceiver(t, cfg, true, defaultTick)
 
 			fields := append(append([]tfield{}, baseFields...), tfield{61, 1})
-			in := baseRecord([4]byte{10, 0, 0, 5}, [4]byte{10, 0, 0, 9}, 51000, 443, 100, 1)
+			in := baseRecord([4]byte{10, 0, 0, 5}, [4]byte{10, 0, 0, 9}, 443, 100, 1)
 			in[61] = 0
-			out := baseRecord([4]byte{10, 0, 0, 5}, [4]byte{10, 0, 0, 9}, 51000, 443, 300, 3)
+			out := baseRecord([4]byte{10, 0, 0, 5}, [4]byte{10, 0, 0, 9}, 443, 300, 3)
 			out[61] = 1
 			send(t, cfg.Listeners[0].Port, templatePacket(version, fields, in, out, out))
 			require.Eventually(t, func() bool { return r.agg.Received() == 3 }, 5*time.Second, 10*time.Millisecond)
@@ -146,7 +147,7 @@ func TestNetFlowV5IsIngress(t *testing.T) {
 // with its own byte count when it is off.
 func TestBiflowParsing(t *testing.T) {
 	fields := append(append([]tfield{}, baseFields...), tfield{231, 8}, tfield{232, 8}, tfield{298, 8}, tfield{299, 8})
-	rec := baseRecord([4]byte{10, 0, 0, 5}, [4]byte{1, 1, 1, 1}, 51000, 443, 0, 0)
+	rec := baseRecord([4]byte{10, 0, 0, 5}, [4]byte{1, 1, 1, 1}, 443, 0, 0)
 	rec[231], rec[232], rec[298], rec[299] = 2000, 90000, 20, 70
 
 	t.Run("on", func(t *testing.T) {
@@ -253,4 +254,8 @@ func TestBeUint(t *testing.T) {
 	assert.Equal(t, uint64(1), beUint([]byte{1}))
 	assert.Equal(t, uint64(0x0102), beUint([]byte{1, 2}))
 	assert.Equal(t, uint64(0x0102030405060708), beUint([]byte{9, 1, 2, 3, 4, 5, 6, 7, 8}))
+}
+
+func flowFor(extra map[string]any) *flowagg.Flow {
+	return &flowagg.Flow{Bytes: 1, Packets: 1, Extra: extra}
 }
