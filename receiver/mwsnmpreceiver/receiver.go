@@ -319,7 +319,7 @@ func (r *snmpReceiver) scanAll(ctx context.Context) {
 
 		// Exported IDs (<namespace>:<ip>) already owned by another registry
 		// entry. Overlapping subnets would otherwise register the same device
-		// once per subnet and poll it twice under one host.id, with
+		// once per subnet and poll it twice under one device_id, with
 		// conflicting cumulative series. The first subnet to find it keeps it;
 		// if that entry ages out, the next scan of the other subnet takes over.
 		owners := r.exportedOwners()

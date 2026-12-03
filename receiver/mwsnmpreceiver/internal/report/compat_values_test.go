@@ -102,7 +102,7 @@ func TestHostNameModes(t *testing.T) {
 		if want != "" && got.Str() != want {
 			t.Errorf("%s: host.name = %q, want %q", mode, got.Str(), want)
 		}
-		if v, _ := res.Get("snmp.device.name"); v.Str() != "Switch" {
+		if v, _ := res.Get("device_hostname"); v.Str() != "Switch" {
 			t.Errorf("%s: snmp.device.name = %q, want sysName", mode, v.Str())
 		}
 	}
