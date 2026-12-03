@@ -376,17 +376,17 @@ func TestResourceCarriesDeviceIdentity(t *testing.T) {
 	md := poll(t, b, twoInterfaceDevice(1, 1), compiled, time.Now())
 
 	res := md.ResourceMetrics().At(0).Resource().Attributes()
-	for _, key := range []string{"host.id", "snmp.device.ip", "snmp.profile", "snmp.subnet", "snmp.device.sys_object_id"} {
+	for _, key := range []string{"device_id", "snmp_device", "snmp_profile", "autodiscovery_subnet", "device_sys_object_id"} {
 		if _, ok := res.Get(key); !ok {
 			t.Errorf("resource missing %s", key)
 		}
 	}
-	if got, _ := res.Get("snmp.device.ip"); got.AsString() != "10.0.0.1" {
-		t.Errorf("snmp.device.ip = %q", got.AsString())
+	if got, _ := res.Get("snmp_device"); got.AsString() != "10.0.0.1" {
+		t.Errorf("snmp_device = %q", got.AsString())
 	}
 
 	// No datapoint may carry a device identifier.
-	forbidden := []string{"host.id", "host.name", "snmp.device.ip", "snmp.subnet"}
+	forbidden := []string{"device_id", "host.name", "snmp_device", "autodiscovery_subnet"}
 	metrics := metricsByName(md)
 	for name, m := range metrics {
 		points := dataPoints(m)

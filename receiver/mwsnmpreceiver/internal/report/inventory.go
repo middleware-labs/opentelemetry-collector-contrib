@@ -26,14 +26,71 @@ const (
 )
 
 // Record ID keys. They are the attribute names the metrics already carry, so
-// the backend joins a record to its metrics without a mapping table: host.id is
+// the backend joins a record to its metrics without a mapping table: device_id is
 // a resource attribute of every metric, interface_index a datapoint attribute
 // of every interface metric.
 const (
-	AttrDeviceID       = "host.id"
+	AttrDeviceID       = "device_id"
 	AttrInterfaceIndex = "interface_index"
 	AttrIPAddress      = "ip_address"
 )
+
+// Device resource attributes, named after the Datadog agent's device tags so
+// dashboards and queries written for Datadog keep working. device_id
+// (<namespace>:<ip>) together with snmp_device identifies a network device to
+// the backend. A profile device field with no Datadog tag becomes device_<field>.
+const (
+	AttrSNMPDevice      = "snmp_device"
+	AttrDeviceIP        = "device_ip"
+	AttrDeviceNamespace = "device_namespace"
+	AttrSNMPProfile     = "snmp_profile"
+	AttrSubnet          = "autodiscovery_subnet"
+	AttrDeviceVendor    = "device_vendor"
+	AttrDeviceModel     = "device_model"
+	AttrDeviceHostname  = "device_hostname"
+	AttrDeviceFieldPfx  = "device_"
+)
+
+// PutDeviceIdentity puts the attributes that identify a device on a resource.
+func PutDeviceIdentity(attrs pcommon.Map, dev DeviceInfo) {
+	attrs.PutStr(AttrDeviceID, dev.ID)
+	attrs.PutStr(AttrSNMPDevice, dev.Address)
+	attrs.PutStr(AttrDeviceIP, dev.Address)
+	if dev.Namespace != "" {
+		attrs.PutStr(AttrDeviceNamespace, dev.Namespace)
+	}
+	if dev.ProfileName != "" {
+		attrs.PutStr(AttrSNMPProfile, dev.ProfileName)
+	}
+	if dev.Subnet != "" {
+		attrs.PutStr(AttrSubnet, dev.Subnet)
+	}
+	putUserTags(attrs, dev.Tags)
+}
+
+// putUserTags adds the configured key:value tags. The last tag for a key wins,
+// and a tag never replaces an attribute that is already set: the device's
+// identity attributes are put first, and the device fields set afterwards
+// (device_vendor, ...) overwrite a tag of the same name.
+func putUserTags(attrs pcommon.Map, tags []string) {
+	values := make(map[string]string, len(tags))
+	order := make([]string, 0, len(tags))
+	for _, tag := range tags {
+		key, value, ok := strings.Cut(tag, ":")
+		if !ok || key == "" || value == "" {
+			continue
+		}
+		if _, seen := values[key]; !seen {
+			order = append(order, key)
+		}
+		values[key] = value
+	}
+	for _, key := range order {
+		if _, exists := attrs.Get(key); !exists {
+			attrs.PutStr(key, values[key])
+		}
+	}
+}
 
 // Device status values, the same numbers as the Datadog metadata payload.
 const (
@@ -254,6 +311,10 @@ func DeviceRecord(deviceID string, attrs map[string]any, status int64, diagnoses
 // ports: ethernetCsmacd(6), fastEther(62), fastEtherFX(69), gigabitEthernet(117).
 var physicalIfTypes = map[int64]bool{6: true, 62: true, 69: true, 117: true}
 
+// zeroMeansUnknown are the interface fields Datadog leaves out when they are 0
+// (omitempty in pkg/networkdevice/metadata InterfaceMetadata).
+var zeroMeansUnknown = []string{"type", "admin_status", "oper_status"}
+
 // buildInterfaces makes one record per row of the metadata.interface columns.
 func buildInterfaces(deviceID string, def *profiledefinition.ProfileDefinition, resolver *tagResolver) []Record {
 	section, ok := def.Metadata["interface"]
@@ -307,7 +368,15 @@ func buildInterfaces(deviceID string, def *profiledefinition.ProfileDefinition, 
 				}
 			}
 		}
-		if ifType, ok := attrs["type"].(int64); ok && ifType != 0 {
+		// Datadog's InterfaceMetadata marks type, admin_status and oper_status
+		// omitempty, so a 0 (not a valid IANAifType or IF-MIB status) is never
+		// sent and the backend sees "unknown" rather than 0. Do the same.
+		for _, key := range zeroMeansUnknown {
+			if v, ok := attrs[key].(int64); ok && v == 0 {
+				delete(attrs, key)
+			}
+		}
+		if ifType, ok := attrs["type"].(int64); ok {
 			attrs["is_physical"] = physicalIfTypes[ifType]
 		}
 

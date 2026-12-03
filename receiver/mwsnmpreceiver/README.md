@@ -36,7 +36,8 @@ receivers:
 | Field | Default | Description |
 | --- | --- | --- |
 | `namespace` | `default` | Part of every device ID, `<namespace>:<ip>` (as in Datadog NDM). Give each site or collector its own, so networks that reuse private addresses stay separate. `subnets[].namespace` and `devices[].namespace` override it. At most 100 characters, no control characters, `<` or `>`. A device found by two overlapping subnets of one namespace is polled once (the first subnet to find it keeps it). |
-| `host_name` | `none` | Whether the device's resource gets `host.name`. `none`: no, the device is identified by `host.id` and named by `snmp.device.name` (as the Datadog agent does by default). `sys_name`: host.name = sysName (falls back to the IP), so each device can appear as a host; beware default sysNames such as `Switch` colliding. `device_id`: host.name = `device:<namespace>:<ip>`, like Datadog's `use_device_id_as_hostname`. |
+| `tags` | none | `key:value` tags added to every device, like the Datadog agent's instance / autodiscovery `tags` (e.g. `geolocation:mumbai-dc1` for the device map). `subnets[].tags` and `devices[].tags` are added after these and win for the same key. Each tag becomes a resource attribute, so it is on every metric and on the inventory (device tags). A tag never replaces an attribute the receiver sets (`device_id`, `device_vendor`, …). A tag must have a value. |
+| `host_name` | `none` | Whether the device's resource gets `host.name`. `none`: no, the device is identified by `device_id` and named by `device_hostname` (as the Datadog agent does by default). `sys_name`: host.name = sysName (falls back to the IP), so each device can appear as a host; beware default sysNames such as `Switch` colliding. `device_id`: host.name = `device:<namespace>:<ip>`, like Datadog's `use_device_id_as_hostname`. |
 | `collection_interval` | `60s` | How often each device is polled. Polls are spread across the interval rather than issued together. |
 | `timeout` / `retries` | `2s` / `3` | Per-request SNMP timeout and retry count (the Datadog agent's defaults). Every retry waits the same timeout, so one unanswered request costs `timeout x (retries+1)`: 8 s by default. `retries` is 0 to 10. |
 | `poll_timeout` | `collection_interval` | Deadline for one device's whole poll, also applied to the request in flight. Independently, a poll stops after 3 failed requests in a row, and each poll starts with one reachability request (GETNEXT on the system group); a device that does not answer it is reported unreachable without further requests. |
@@ -214,7 +215,7 @@ Every mapping and every transformation is documented per metric in
 | `ifAdminStatus` | `hw.status` | UpDownCounter | `1` | State-set: one datapoint per state |
 | `ifHighSpeed` | `hw.network.bandwidth.limit` | UpDownCounter | `By/s` | Mbit/s × 125000 |
 | `ifSpeed` | `hw.network.bandwidth.limit` | UpDownCounter | `By/s` | bit/s ÷ 8; lower priority than `ifHighSpeed` |
-| derived | `hw.network.bandwidth.utilization` | Gauge | `1` | A **fraction**, not a percentage |
+| derived | `hw.network.bandwidth.utilization` | Gauge | `1` | A **fraction**, not a percentage. Under `datadog_compat`: `snmp.ifBandwidthInUsage.rate` / `snmp.ifBandwidthOutUsage.rate` in percent, plus `snmp.ifInSpeed` / `snmp.ifOutSpeed` |
 
 Three mechanics beyond a flat symbol-to-name table:
 
@@ -304,17 +305,17 @@ metric resource attributes.
 | --- | --- |
 | `otel.entity.event.type` | `entity_state`, or `entity_delete` when a device is dropped after `discovery.allowed_failures` failed polls |
 | `otel.entity.type` | `network.device`, `network.interface`, `network.ip_address`, `network.link` or `network.vpn_tunnel` |
-| `otel.entity.id` | the item key, using the names the metrics already carry, so records join to metrics directly. The device ID `host.id` is `<namespace>:<ip>`, the same value as the metrics' `host.id` |
+| `otel.entity.id` | the item key, using the names the metrics already carry, so records join to metrics directly. The device ID `device_id` is `<namespace>:<ip>`, the same value as the metrics' `device_id` |
 | `otel.entity.interval` | `metadata.resend_interval` in ms; the backend can mark an item stale when it stops arriving |
 | `otel.entity.attributes` | the fields below |
 
 | Entity type | `otel.entity.id` | `otel.entity.attributes` |
 | --- | --- | --- |
-| `network.device` | `host.id` | `integration`, `ip_address`, `port`, `subnet`, `sys_object_id`, `profile`, the profile's `metadata.device` fields (`name`, `description`, `location`, `vendor`, `model`, `serial_number`, `os_name`, `os_version`, ...), `device_type`, `status` (1 reachable, 2 unreachable), `diagnoses` |
-| `network.interface` | `host.id`, `interface_index` | the profile's `metadata.interface` fields (`name`, `alias`, `description`, `mac_address`, `admin_status`, `oper_status`, `type`), the id tags (`interface`), `is_physical` |
-| `network.ip_address` | `host.id`, `interface_index`, `ip_address` | `prefixlen` |
-| `network.link` | `host.id`, `link_id` (`<local port>.<remote index>`) | `source_type` (`lldp`/`cdp`), `local.interface_index` (resolved local port), `local.interface.id`, `local.interface.id_type`, `remote.device.id`, `remote.device.id_type`, `remote.device.name`, `remote.device.description`, `remote.device.ip_address`, `remote.interface.id`, `remote.interface.id_type`, `remote.interface.description` |
-| `network.vpn_tunnel` | `host.id`, `local_outside_ip`, `remote_outside_ip` | `protocol` (`ipsec`), `status` (`active`/`destroy`/`unknown`), `interface_index`, `route_addresses`, `life_size`, `life_time` |
+| `network.device` | `device_id` | `integration`, `ip_address`, `port`, `subnet`, `sys_object_id`, `profile`, the profile's `metadata.device` fields (`name`, `description`, `location`, `vendor`, `model`, `serial_number`, `os_name`, `os_version`, ...), `device_type`, `status` (1 reachable, 2 unreachable), `diagnoses` |
+| `network.interface` | `device_id`, `interface_index` | the profile's `metadata.interface` fields (`name`, `alias`, `description`, `mac_address`, `admin_status`, `oper_status`, `type`), the id tags (`interface`), `is_physical` |
+| `network.ip_address` | `device_id`, `interface_index`, `ip_address` | `prefixlen` |
+| `network.link` | `device_id`, `link_id` (`<local port>.<remote index>`) | `source_type` (`lldp`/`cdp`), `local.interface_index` (resolved local port), `local.interface.id`, `local.interface.id_type`, `remote.device.id`, `remote.device.id_type`, `remote.device.name`, `remote.device.description`, `remote.device.ip_address`, `remote.interface.id`, `remote.interface.id_type`, `remote.interface.description` |
+| `network.vpn_tunnel` | `device_id`, `local_outside_ip`, `remote_outside_ip` | `protocol` (`ipsec`), `status` (`active`/`destroy`/`unknown`), `interface_index`, `route_addresses`, `life_size`, `life_time` |
 
 `diagnoses` is a list of `{severity, code, message}` using the Datadog agent's
 codes: `SNMP_FAILED_TO_OPEN_CONNECTION`, `SNMP_FAILED_TO_POLL_DEVICE`,
@@ -331,7 +332,7 @@ Example interface record (attributes of the log record):
 {
   "otel.entity.event.type": "entity_state",
   "otel.entity.type": "network.interface",
-  "otel.entity.id": {"host.id": "default:10.0.0.1", "interface_index": 7},
+  "otel.entity.id": {"device_id": "default:10.0.0.1", "interface_index": 7},
   "otel.entity.interval": 600000,
   "otel.entity.attributes": {
     "name": "te1/0/7", "interface": "te1/0/7", "alias": "uplink-core",

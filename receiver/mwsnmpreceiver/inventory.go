@@ -22,7 +22,7 @@ import (
 // entity events (log records with otel.entity.* attributes, the format
 // k8sclusterreceiver uses for Kubernetes objects). This is the equivalent of the
 // Datadog agent's NDM metadata payload: the backend upserts one row per item and
-// joins it to the metrics on host.id (+ interface_index).
+// joins it to the metrics on device_id (+ interface_index).
 //
 // Unlike Datadog, which resends everything every check run, only changed records
 // are sent between full resends (metadata.resend_interval). Each device's
@@ -125,8 +125,8 @@ func (r *snmpReceiver) inventoryOptions() report.InventoryOptions {
 
 // reportInventory sends the records of a successful poll.
 func (r *snmpReceiver) reportInventory(ctx context.Context, state *deviceState, inv *report.Inventory,
-	pollDuration time.Duration, now time.Time) {
-
+	pollDuration time.Duration, now time.Time,
+) {
 	var diagnoses []report.Diagnosis
 	if pollDuration > checkDurationThreshold {
 		diagnoses = append(diagnoses, diagHighDuration())
@@ -183,8 +183,8 @@ func (r *snmpReceiver) reportDeleted(ctx context.Context, device discovery.Devic
 
 // sendRecords sends what changed and remembers it on success.
 func (r *snmpReceiver) sendRecords(ctx context.Context, state *deviceState, resource pcommon.Map,
-	records []report.Record, now time.Time) {
-
+	records []report.Record, now time.Time,
+) {
 	toSend, full := state.inventory.pending(records, now, r.cfg.Metadata.ResendInterval)
 	if len(toSend) == 0 {
 		return
@@ -211,8 +211,8 @@ func (r *snmpReceiver) sendRecords(ctx context.Context, state *deviceState, reso
 }
 
 func (r *snmpReceiver) consumeEvents(ctx context.Context, device string,
-	events experimentalmetricmetadata.EntityEventsSlice, resource pcommon.Map) bool {
-
+	events experimentalmetricmetadata.EntityEventsSlice, resource pcommon.Map,
+) bool {
 	count := events.Len()
 	logs := events.ConvertAndMoveToLogs()
 	rl := logs.ResourceLogs().At(0)
@@ -231,13 +231,13 @@ func (r *snmpReceiver) consumeEvents(ctx context.Context, device string,
 }
 
 // deviceInfo describes a device for reporting. Its ID is the exported device
-// ID, <namespace>:<ip> as in Datadog NDM, and becomes host.id on the metrics
+// ID, <namespace>:<ip> as in Datadog NDM, and becomes device_id on the metrics
 // and the inventory records. The registry keeps its own internal ID.
 func (r *snmpReceiver) deviceInfo(device discovery.Device, profileName string) report.DeviceInfo {
 	if profileName == "" {
 		profileName = device.ProfileName
 	}
-	ns := r.namespaceFor(device)
+	ns, tags := r.configFor(device)
 	return report.DeviceInfo{
 		ID:          exportedDeviceID(ns, device.Address),
 		Namespace:   ns,
@@ -247,6 +247,7 @@ func (r *snmpReceiver) deviceInfo(device discovery.Device, profileName string) r
 		Subnet:      device.Subnet,
 		SysObjectID: device.SysObjectID,
 		ProfileName: profileName,
+		Tags:        tags,
 	}
 }
 
@@ -255,14 +256,7 @@ func (r *snmpReceiver) deviceInfo(device discovery.Device, profileName string) r
 // address would create a second host on the backend.
 func minimalResource(info report.DeviceInfo) pcommon.Map {
 	m := pcommon.NewMap()
-	m.PutStr(report.AttrDeviceID, info.ID)
-	m.PutStr("snmp.device.ip", info.Address)
-	if info.Subnet != "" {
-		m.PutStr("snmp.subnet", info.Subnet)
-	}
-	if info.ProfileName != "" {
-		m.PutStr("snmp.profile", info.ProfileName)
-	}
+	report.PutDeviceIdentity(m, info)
 	if info.HostName == report.HostNameDeviceID {
 		m.PutStr("host.name", "device:"+info.ID)
 	}
@@ -273,22 +267,23 @@ func exportedDeviceID(namespace, address string) string {
 	return namespace + ":" + address
 }
 
-// namespaceFor resolves a device's namespace: the device's or subnet's own,
-// else the receiver's.
-func (r *snmpReceiver) namespaceFor(device discovery.Device) string {
-	ns := ""
+// configFor resolves a device's namespace (the device's or subnet's own, else
+// the receiver's) and its tags (the receiver's, then the device's or subnet's).
+func (r *snmpReceiver) configFor(device discovery.Device) (namespace string, tags []string) {
+	var ns string
+	var own []string
 	if device.Static {
 		for _, configured := range r.cfg.Devices {
 			host, _, err := parseEndpoint(configured.Endpoint)
 			if err == nil && host == device.Address {
-				ns = configured.Namespace
+				ns, own = configured.Namespace, configured.Tags
 				break
 			}
 		}
 	} else {
 		for _, subnet := range r.cfg.Subnets {
 			if subnet.Network == device.Subnet {
-				ns = subnet.Namespace
+				ns, own = subnet.Namespace, subnet.Tags
 				break
 			}
 		}
@@ -299,5 +294,8 @@ func (r *snmpReceiver) namespaceFor(device discovery.Device) string {
 	if ns == "" {
 		ns = defaultNamespace
 	}
-	return ns
+	if len(r.cfg.Tags)+len(own) > 0 {
+		tags = append(append(make([]string, 0, len(r.cfg.Tags)+len(own)), r.cfg.Tags...), own...)
+	}
+	return ns, tags
 }

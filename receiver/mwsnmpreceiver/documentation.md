@@ -369,6 +369,44 @@ This is the one rate computed receiver-side, because it needs a join between two
 tables that a metrics backend cannot easily express. See
 [Rates](#rates-and-counters).
 
+Under Datadog names (`naming.scheme: datadog_compat`, or `both`), the receiver
+sends what the Datadog agent sends instead (`report_interface_volume_metrics.go`):
+
+| Metric | Value | Attributes |
+| --- | --- | --- |
+| `snmp.ifBandwidthInUsage.rate` / `snmp.ifBandwidthOutUsage.rate` | percent of `ifHighSpeed` used since the last poll | the profile's tags for `ifHCInOctets` / `ifHCOutOctets` (`interface`, `interface_alias`, …) |
+| `snmp.ifInSpeed` / `snmp.ifOutSpeed` | `ifHighSpeed` in bit/s, every poll | the same, plus `speed_source:device` |
+
+The same rules as the agent apply: only the 64-bit counters and `ifHighSpeed`
+are used (no `ifInOctets` or `ifSpeed` fallback), only for profiles that collect
+those counters, and no usage point is sent when the interface speed changed since
+the previous poll.
+
+### Memory usage
+
+Most vendors report memory as bytes used and free, not as a percentage. When a
+profile gives `memory.used`, `memory.free` or `memory.total` but no
+`memory.usage`, the receiver derives `memory.usage` the way the Datadog agent
+does (`report_memory_usage.go`), then names it like a collected `memory.usage`:
+
+| Scheme | Emitted | Value |
+| --- | --- | --- |
+| `datadog_compat` | `snmp.memory.usage` | percent |
+| `semconv` | `system.memory.utilization` | fraction |
+
+| Available | Formula |
+| --- | --- |
+| used and total | used / total |
+| used and free | used / (used + free) |
+| total and free | (total - free) / total |
+
+- Scalars win over table rows. For a table, one pair is chosen for the whole
+  table and applied per row, so each Cisco memory pool or HOST-RESOURCES storage
+  row gets its own point with that row's tags.
+- A derived point carries the tags of the used reading (of total for total/free).
+- Nothing is derived when the device already reports `memory.usage`, when the
+  total is 0, or when used is negative.
+
 ## Unmapped symbols
 
 A symbol with no registry entry is still emitted, under a name derived from its
@@ -405,22 +443,22 @@ Each build reports the distinct generated names it produced, which is how
 ## Resource Attributes
 
 One resource per device. Device identity lives here and not on datapoints, as the
-hardware conventions require.
+hardware conventions require. Names follow the Datadog agent's device tags.
 
 | Name | Description | Source |
 | ---- | ----------- | ------ |
-| `host.id` | Stable device identifier across polls and restarts | discovery |
-| `host.name` | Device name; falls back to the IP address when no profile field yields one | profile metadata `name` or `sys_name` |
-| `snmp.device.ip` | Device address | discovery |
-| `snmp.device.sys_object_id` | `sysObjectID` read on first contact | discovery |
-| `snmp.profile` | Name of the matched profile | profile selection |
-| `snmp.subnet` | Configured CIDR the device was discovered in; absent for a statically configured device | configuration |
-| `device.manufacturer` | | profile metadata `vendor` |
-| `device.model.identifier` | | profile metadata `model` |
-| `os.name` | | profile metadata `os_name` |
-| `os.version` | | profile metadata `os_version` or `version` |
-| `snmp.device.serial_number` | | profile metadata `serial_number` |
-| `snmp.device.<field>` | Any other profile device-inventory field, verbatim | profile metadata |
+| `device_id` | Stable device identifier, `<namespace>:<ip>`; the key the backend joins inventory and metrics on | discovery |
+| `snmp_device` | Device address. With `device_id` it marks the resource as a network device | discovery |
+| `device_ip` | Device address | discovery |
+| `device_namespace` | Device namespace | configuration |
+| `snmp_profile` | Name of the matched profile | profile selection |
+| `autodiscovery_subnet` | Configured CIDR the device was discovered in; absent for a statically configured device | configuration |
+| `device_sys_object_id` | `sysObjectID` read on first contact | discovery |
+| `device_hostname` | Device name | profile metadata `name` or `sys_name` |
+| `device_vendor` | | profile metadata `vendor` |
+| `device_model` | | profile metadata `model` |
+| `device_os_version` | | profile metadata `os_version`, else `version` |
+| `device_<field>` | Any other profile device-inventory field (`device_os_name`, `device_serial_number`, `device_location`, ...) | profile metadata |
 
 Profile-level `metric_tags` also land here rather than on datapoints, because
 they identify the device (`snmp_host` from `sysName`, for example). They do not
