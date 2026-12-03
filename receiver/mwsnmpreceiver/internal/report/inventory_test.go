@@ -99,7 +99,7 @@ func TestBuildInventory(t *testing.T) {
 	if got := inv.DeviceAttributes["location"]; got != "rack 4" {
 		t.Errorf("device location = %v", got)
 	}
-	if v, ok := inv.Resource.Get("host.id"); !ok || v.Str() != "10.0.0.1" {
+	if v, ok := inv.Resource.Get("device_id"); !ok || v.Str() != "10.0.0.1" {
 		t.Errorf("resource host.id = %v", v.AsString())
 	}
 
@@ -155,5 +155,42 @@ func TestRecordHashTracksContent(t *testing.T) {
 	}
 	if a.Key() != down.Key() {
 		t.Error("the key must not depend on the content")
+	}
+}
+
+// A 0 ifType or status is not a real value: like Datadog (omitempty), the
+// field is left out, and is_physical is not guessed.
+func TestInterfaceZeroValuesOmitted(t *testing.T) {
+	compiled := compileInventoryProfile(t, "generic-device", profile.CompileOptions{InterfaceMetadata: true})
+	dev := twoInterfaceDevice(1000, 2000)
+	for _, idx := range []string{"1", "2"} {
+		dev.SetString(ifDescr+"."+idx, "GigabitEthernet0/"+idx)
+		dev.SetBytes(ifPhysAddress+"."+idx, []byte{0x82, 0x8a, 0x8c, 0x2f, 0xf8, byte(0x30 + len(idx))})
+	}
+	dev.SetInt(ifType+".1", 0)
+	dev.SetInt(ifOperStatus+".1", 0)
+	dev.SetInt(ifType+".2", 6)
+
+	scalars, columns := compiled.FetchOIDs()
+	store, _, err := snmp.Fetch(context.Background(), dev, scalars, columns, snmp.FetchConfig{})
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	inv := newBuilder(t, naming.Options{}).BuildInventory(testDevice(), compiled, store,
+		report.InventoryOptions{Interfaces: true})
+	if len(inv.Interfaces) != 2 {
+		t.Fatalf("got %d interface records, want 2", len(inv.Interfaces))
+	}
+	port1, port2 := inv.Interfaces[0].Attributes, inv.Interfaces[1].Attributes
+	for _, key := range []string{"type", "oper_status", "is_physical"} {
+		if v, ok := port1[key]; ok {
+			t.Errorf("port 1 %s = %#v, want it left out", key, v)
+		}
+	}
+	if port1["admin_status"] != int64(1) {
+		t.Errorf("port 1 admin_status = %#v, want 1", port1["admin_status"])
+	}
+	if port2["type"] != int64(6) || port2["is_physical"] != true {
+		t.Errorf("port 2 type/is_physical = %#v/%#v, want 6/true", port2["type"], port2["is_physical"])
 	}
 }

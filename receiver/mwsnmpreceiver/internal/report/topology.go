@@ -19,7 +19,7 @@ const EntityLink = "network.link"
 
 // AttrLinkID is the link's ID within its device: lldpRemLocalPortNum.
 // lldpRemIndex for LLDP, cdpCacheIfIndex.cdpCacheDeviceIndex for CDP. With
-// host.id it matches Datadog's link id (<device_id>:<local>.<remote>).
+// device_id it matches Datadog's link id (<device_id>:<local>.<remote>).
 const AttrLinkID = "link_id"
 
 const (

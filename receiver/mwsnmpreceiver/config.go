@@ -33,8 +33,14 @@ type Config struct {
 	// device can override it.
 	Namespace string `mapstructure:"namespace"`
 
+	// Tags are added to every device, as key:value (e.g. geolocation:mumbai-dc1),
+	// like the Datadog agent's instance tags. They become resource attributes, so
+	// they are on every metric and on the inventory (device tags). A subnet's or
+	// device's own tags are added after these and win for the same key.
+	Tags []string `mapstructure:"tags"`
+
 	// HostName controls host.name on the device's resource: "none" (default,
-	// the device is identified by host.id and named by snmp.device.name),
+	// the device is identified by device_id and named by device_hostname),
 	// "sys_name" (host.name = sysName, so each device may show up as a host),
 	// or "device_id" (host.name = device:<namespace>:<ip>, like the Datadog
 	// agent's use_device_id_as_hostname).
@@ -139,6 +145,10 @@ type SubnetConfig struct {
 
 	// Namespace overrides the receiver-level namespace for this subnet.
 	Namespace string `mapstructure:"namespace"`
+
+	// Tags are added to every device discovered in this subnet (key:value),
+	// like tags on a Datadog autodiscovery config.
+	Tags []string `mapstructure:"tags"`
 }
 
 // DeviceConfig is one explicitly configured device.
@@ -153,6 +163,9 @@ type DeviceConfig struct {
 
 	// Namespace overrides the receiver-level namespace for this device.
 	Namespace string `mapstructure:"namespace"`
+
+	// Tags are added to this device (key:value), like a Datadog instance's tags.
+	Tags []string `mapstructure:"tags"`
 }
 
 // ProfilesConfig locates user profiles.
@@ -265,6 +278,9 @@ func (c *Config) Validate() error {
 	} else if err := validateNamespace(c.Namespace); err != nil {
 		errs = append(errs, fmt.Errorf("namespace: %w", err))
 	}
+	if err := validateTags(c.Tags); err != nil {
+		errs = append(errs, fmt.Errorf("tags: %w", err))
+	}
 
 	switch naming.Scheme(c.Naming.Scheme) {
 	case naming.SchemeSemconv, naming.SchemeDatadogCompat, naming.SchemeBoth, "":
@@ -284,7 +300,7 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("devices[%d]: %w", i, err))
 			continue
 		}
-		// The same address twice would be polled twice under one host.id.
+		// The same address twice would be polled twice under one device_id.
 		host, _, _ := parseEndpoint(device.Endpoint)
 		if first, dup := seen[host]; dup {
 			errs = append(errs, fmt.Errorf("devices[%d]: %s is already configured as devices[%d]", i, host, first))
@@ -316,6 +332,9 @@ func (s SubnetConfig) validate() error {
 		if err := validateNamespace(s.Namespace); err != nil {
 			errs = append(errs, fmt.Errorf("namespace: %w", err))
 		}
+	}
+	if err := validateTags(s.Tags); err != nil {
+		errs = append(errs, fmt.Errorf("tags: %w", err))
 	}
 	for _, address := range s.IgnoredAddresses {
 		if net.ParseIP(address) == nil {
@@ -349,6 +368,9 @@ func (d DeviceConfig) validate() error {
 		if err := validateNamespace(d.Namespace); err != nil {
 			errs = append(errs, fmt.Errorf("namespace: %w", err))
 		}
+	}
+	if err := validateTags(d.Tags); err != nil {
+		errs = append(errs, fmt.Errorf("tags: %w", err))
 	}
 	return errors.Join(errs...)
 }
@@ -439,6 +461,20 @@ func validateNamespace(ns string) error {
 		return errors.New("cannot be blank")
 	}
 	return nil
+}
+
+// validateTags requires key:value tags. A tag becomes a resource attribute
+// (key -> value), and the backend stores device tags as key:value, so a tag
+// without a value would be lost.
+func validateTags(tags []string) error {
+	var errs []error
+	for _, tag := range tags {
+		key, value, ok := strings.Cut(tag, ":")
+		if !ok || strings.TrimSpace(key) == "" || strings.TrimSpace(value) == "" {
+			errs = append(errs, fmt.Errorf("%q is not key:value", tag))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // pollTimeout is the deadline for one device's poll.

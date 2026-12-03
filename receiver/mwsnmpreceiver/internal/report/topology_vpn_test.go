@@ -44,7 +44,7 @@ func TestDeviceFieldsApplyMatchPattern(t *testing.T) {
 		}
 	}
 	// The metric resource gets the same fix.
-	if v, _ := inv.Resource.Get("os.name"); v.Str() != "EOS" {
+	if v, _ := inv.Resource.Get("device_os_name"); v.Str() != "EOS" {
 		t.Errorf("resource os.name = %q, want EOS", v.Str())
 	}
 }

@@ -154,14 +154,14 @@ func TestReceiverDiscoversAndPolls(t *testing.T) {
 			t.Errorf("batch has %d resources, want 1 per device", md.ResourceMetrics().Len())
 		}
 		res := md.ResourceMetrics().At(0).Resource().Attributes()
-		profileAttr, ok := res.Get("snmp.profile")
+		profileAttr, ok := res.Get("snmp_profile")
 		if !ok {
 			t.Fatal("resource is missing snmp.profile")
 		}
 		if strings.HasPrefix(profileAttr.Str(), "cisco") {
 			sawCisco = true
 		}
-		if v, ok := res.Get("snmp.device.name"); !ok || v.Str() == "" {
+		if v, ok := res.Get("device_hostname"); !ok || v.Str() == "" {
 			t.Error("resource is missing snmp.device.name")
 		}
 		// A network device is not a host by default (host_name: none).
@@ -224,7 +224,7 @@ func TestReceiverPollsStaticDevice(t *testing.T) {
 	})
 
 	md := sink.AllMetrics()[0]
-	profileAttr, _ := md.ResourceMetrics().At(0).Resource().Attributes().Get("snmp.profile")
+	profileAttr, _ := md.ResourceMetrics().At(0).Resource().Attributes().Get("snmp_profile")
 	if profileAttr.Str() != "cisco-catalyst" {
 		t.Errorf("profile = %q, want the pinned cisco-catalyst", profileAttr.Str())
 	}
@@ -249,7 +249,7 @@ func TestReceiverDetectsProfileForStaticDeviceWithoutPin(t *testing.T) {
 	})
 
 	attrs := sink.AllMetrics()[0].ResourceMetrics().At(0).Resource().Attributes()
-	profileAttr, ok := attrs.Get("snmp.profile")
+	profileAttr, ok := attrs.Get("snmp_profile")
 	if !ok || profileAttr.Str() == "" {
 		t.Fatal("no profile was detected for the unpinned static device")
 	}
