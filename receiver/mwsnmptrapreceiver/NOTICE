@@ -1,0 +1,21 @@
+mwsnmptrap receiver
+Copyright The OpenTelemetry Authors
+
+--------------------------------------------------------------------------------
+
+This product contains code adapted from the Datadog Agent, and its traps
+database.
+
+   internal/trapsdb/trapsdb.go         from comp/snmptraps/oidresolver
+                                       (file format, precedence, OID lookup)
+   format.go                           from comp/snmptraps/formatter
+   receiver.go (listener, snmpParams)  from comp/snmptraps/listener and
+                                       comp/snmptraps/config
+   internal/trapsdb/dd_traps_db.json.gz
+                                       conf.d/snmp.d/traps_db/dd_traps_db.json.gz
+                                       as shipped with the Datadog Agent,
+                                       compiled from public vendor MIBs
+
+   Source: https://github.com/DataDog/datadog-agent
+   License: Apache License, Version 2.0
+   Copyright 2016-present Datadog, Inc.
