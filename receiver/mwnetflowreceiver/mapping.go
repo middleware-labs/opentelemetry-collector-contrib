@@ -51,8 +51,6 @@ const (
 // defaultFieldTypes are the Datadog agent's default payload fields that a
 // mapping can override (comp/netflow/common.DefaultFieldTypes), with the type
 // each must be decoded as. Addresses are hex: the raw bytes are the address.
-// The MAC fields are left out: this receiver does not send MACs, so a mapping
-// to them is an ordinary extra attribute.
 var defaultFieldTypes = map[string]string{
 	"direction":         mappingTypeInteger,
 	"start":             mappingTypeInteger,
@@ -65,9 +63,11 @@ var defaultFieldTypes = map[string]string{
 	"source.ip":         mappingTypeHex,
 	"source.port":       mappingTypeInteger,
 	"source.mask":       mappingTypeInteger,
+	"source.mac":        mappingTypeInteger,
 	"destination.ip":    mappingTypeHex,
 	"destination.port":  mappingTypeInteger,
 	"destination.mask":  mappingTypeInteger,
+	"destination.mac":   mappingTypeInteger,
 	"ingress.interface": mappingTypeInteger,
 	"egress.interface":  mappingTypeInteger,
 	"tcp_flags":         mappingTypeInteger,
@@ -81,8 +81,8 @@ var reservedAttributes = []string{
 	attrSourceAddress, attrSourcePort, attrDestinationAddress, attrDestinationPort,
 	attrNetworkTransport, attrNetworkType, attrBytes, attrPackets, attrSamplingRate,
 	attrType, attrStart, attrEnd, attrSequenceNum, attrIPProtocol, attrTCPFlags,
-	attrIPTos, attrInIf, attrOutIf, attrSrcMask, attrDstMask, attrNextHop,
-	attrDirection, attrSourceHostname, attrDestinationHostname,
+	attrIPTos, attrDSCP, attrDSCPName, attrInIf, attrOutIf, attrSrcMask, attrDstMask, attrNextHop,
+	attrDirection, attrSourceHostname, attrDestinationHostname, attrSourceMAC, attrDestinationMAC,
 	attrExporterAddress, attrNamespace, attrDeviceID,
 }
 
@@ -223,12 +223,16 @@ func setDefaultField(f *flowagg.Flow, dest string, v mappedValue) {
 		f.SrcPort = int32(n)
 	case "source.mask":
 		f.SrcMask = uint32(n)
+	case "source.mac":
+		f.SrcMac = n
 	case "destination.ip":
 		setAddr(&f.DstAddr, v.raw)
 	case "destination.port":
 		f.DstPort = int32(n)
 	case "destination.mask":
 		f.DstMask = uint32(n)
+	case "destination.mac":
+		f.DstMac = n
 	case "ingress.interface":
 		f.InputInterface = uint32(n)
 	case "egress.interface":

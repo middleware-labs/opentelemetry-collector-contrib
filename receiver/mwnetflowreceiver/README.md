@@ -85,24 +85,27 @@ One log record per merged flow:
 | Attribute | Type | Description |
 | --- | --- | --- |
 | `source.address`, `destination.address` | string | IP addresses |
-| `source.port`, `destination.port` | int | `-1` when rolled up |
+| `source.port`, `destination.port` | string | Port number, `*` when rolled up (Datadog's format) |
 | `network.transport` | string | `tcp`, `udp`, `icmp`, ... |
 | `network.type` | string | `ipv4`, `ipv6` |
 | `flow.io.bytes`, `flow.io.packets` | int | **Sampled** counts, summed over the window. Not multiplied by the sampling rate. |
 | `flow.sampling_rate` | int | Sampling rate announced by the exporter (NetFlow v5 header, v9 / IPFIX option records, sFlow). `0` when none was announced. The backend multiplies: `bytes × max(sampling_rate, 1)`. |
-| `flow.type` | string | `netflow_v5`, `netflow_v9`, `ipfix`, `sflow_5` |
+| `flow.type` | string | `netflow5`, `netflow9`, `ipfix`, `sflow5` (Datadog's values) |
 | `flow.direction` | string | `ingress` or `egress`, from NetFlow v9 / IPFIX field 61 (flowDirection). Records without it (NetFlow v5, sFlow) are `ingress`, as in the Datadog agent. |
 | `source.reverse_dns_hostname`, `destination.reverse_dns_hostname` | string | PTR name of a private address, with reverse DNS enrichment on and once the lookup has answered |
-| `flow.start`, `flow.end` | int | Unix ns: earliest start and latest end of the merged records |
+| `flow.start`, `flow.end` | int | Unix seconds: earliest start and latest end of the merged records |
 | `flow.exporter.address` | string | Exporter (router) IP |
 | `flow.namespace` | string | Namespace |
 | `flow.device.id` | string | `<namespace>:<exporter ip>`, the `mwsnmp` device ID |
 | `flow.in_if`, `flow.out_if` | int | Interface indexes (SNMP ifIndex) |
 | `flow.ip_protocol` | int | IP protocol number |
-| `flow.tcp_flags` | int | OR of the merged records' TCP flags |
+| `flow.tcp_flags` | string list | Flags seen in the merged records, e.g. `[SYN, ACK]` (`FIN`, `SYN`, `RST`, `PSH`, `ACK`, `URG`). Left out when none. |
 | `flow.ip_tos` | int | IP ToS |
-| `flow.src_mask`, `flow.dst_mask` | int | Prefix lengths |
+| `flow.dscp` | int | DSCP: the top 6 bits of the ToS |
+| `flow.dscp_name` | string | `CS0`, `AF41`, `EF`, ...; `DSCP-<n>` when the code point has no name |
+| `flow.src_mask`, `flow.dst_mask` | string | Network of the address as a CIDR, e.g. `133.153.208.0/20` (Datadog's format) |
 | `flow.next_hop` | string | Next hop, when set |
+| `source.mac`, `destination.mac` | string | MAC as `aa:bb:cc:dd:ee:ff`, only when the record has one: NetFlow v9 / IPFIX fields 56, 57, 80, 81, or the sFlow Ethernet header (never NetFlow v5). A merged flow keeps the first record's MACs. |
 | `flow.sequence_num` | int | Highest exporter sequence number seen |
 
 A flow key is the namespace, exporter, source and destination address and port, IP protocol, ToS and input interface (the Datadog agent's key), plus the direction. With the direction in the key, the ingress and egress records of one 5-tuple stay two flows. Without it, the merged flow would take the first record's direction.
@@ -150,8 +153,8 @@ Every flow from that listener then also has `application_id` and `interface_name
 | `endianness` | `big` | For `integer`: `big` or `little`. |
 
 **Overriding a built-in value.** A `destination` that is one of the Datadog default field names replaces that value instead of adding an attribute. The names are:
-- `source.ip`, `source.port`, `source.mask`
-- `destination.ip`, `destination.port`, `destination.mask`
+- `source.ip`, `source.port`, `source.mask`, `source.mac`
+- `destination.ip`, `destination.port`, `destination.mask`, `destination.mac`
 - `bytes`, `packets`, `start`, `end` (seconds), `direction`
 - `ip_protocol`, `ether_type`, `tcp_flags`, `tos`
 - `ingress.interface`, `egress.interface`

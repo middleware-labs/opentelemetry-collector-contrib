@@ -27,7 +27,7 @@ const (
 // Flow is one flow record, as decoded or as merged over a window.
 type Flow struct {
 	Namespace    string
-	Type         string // netflow_v5, netflow_v9, ipfix, sflow_5
+	Type         string // netflow5, netflow9, ipfix, sflow5
 	SequenceNum  uint32
 	SamplingRate uint64
 	Direction    uint32 // DirectionIngress or DirectionEgress
@@ -59,6 +59,12 @@ type Flow struct {
 	SrcMask uint32
 	DstMask uint32
 	NextHop netip.Addr
+
+	// MAC addresses in the low 48 bits; 0 when the record has none (NetFlow
+	// v5 never does). Not part of the key: a merged flow keeps the first
+	// record's MACs, as in the Datadog agent.
+	SrcMac uint64
+	DstMac uint64
 
 	// Extra holds the values of mapped NetFlow v9 / IPFIX fields, by
 	// attribute name: int64 or string. Not part of the key; when records

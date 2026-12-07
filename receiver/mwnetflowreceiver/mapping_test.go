@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/confmap"
+
+	"github.com/open-telemetry/opentelemetry-collector-contrib/receiver/mwnetflowreceiver/internal/flowagg"
 )
 
 // Mapped fields arrive as attributes, decoded as configured, and a mapping to
@@ -48,7 +50,7 @@ func TestMappingEndToEnd(t *testing.T) {
 	all := allRecords(sink)
 	require.Len(t, all, 1, "both records merge: destination.port is 443 in both")
 	m := all[0]
-	assert.Equal(t, int64(443), intAttr(t, m, "destination.port"), "field 228 replaced the port")
+	assert.Equal(t, "443", strAttr(t, m, "destination.port"), "field 228 replaced the port")
 	assert.Equal(t, int64(150), intAttr(t, m, "flow.io.bytes"))
 	assert.Equal(t, int64(13), intAttr(t, m, "application_id"), "the first value is kept when records merge")
 	assert.Equal(t, "Gi0/", strAttr(t, m, "interface_name"), "NUL padding removed")
@@ -116,4 +118,15 @@ func TestBiflowCopiesExtra(t *testing.T) {
 	require.NotNil(t, rev)
 	rev.Extra["app"] = int64(2)
 	assert.Equal(t, int64(1), f.Extra["app"])
+}
+
+// A mapping to source.mac / destination.mac sets the flow's MACs, as the
+// Datadog agent's default fields do.
+func TestMappingToMacFields(t *testing.T) {
+	cfg := &MappingConfig{Type: mappingTypeInteger, Endianness: endianBig}
+	f := &flowagg.Flow{}
+	setDefaultField(f, "source.mac", mappedValue{cfg: cfg, raw: []byte{0x00, 0x1b, 0x54, 0xaa, 0x0f, 0x01}})
+	setDefaultField(f, "destination.mac", mappedValue{cfg: cfg, raw: []byte{0xf8, 0x75, 0xa4, 0x00, 0x00, 0xfe}})
+	assert.Equal(t, uint64(0x001b54aa0f01), f.SrcMac)
+	assert.Equal(t, uint64(0xf875a40000fe), f.DstMac)
 }

@@ -40,6 +40,8 @@ func convertFlow(pm *protoproducer.ProtoProducerMessage, namespace string) *flow
 		SrcMask:         pm.SrcNet,
 		DstMask:         pm.DstNet,
 		NextHop:         addr(pm.NextHop),
+		SrcMac:          pm.SrcMac,
+		DstMac:          pm.DstMac,
 	}
 }
 

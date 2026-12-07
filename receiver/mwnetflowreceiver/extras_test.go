@@ -108,7 +108,7 @@ func baseRecord(src, dst [4]byte, dport, bytes, packets int) record {
 // two flows.
 func TestDirectionFromField61(t *testing.T) {
 	for _, version := range []uint16{9, 10} {
-		t.Run(map[uint16]string{9: "netflow_v9", 10: "ipfix"}[version], func(t *testing.T) {
+		t.Run(map[uint16]string{9: "netflow9", 10: "ipfix"}[version], func(t *testing.T) {
 			cfg := testConfig(t)
 			r, sink := startReceiver(t, cfg, true, defaultTick)
 
@@ -258,4 +258,10 @@ func TestBeUint(t *testing.T) {
 
 func flowFor(extra map[string]any) *flowagg.Flow {
 	return &flowagg.Flow{Bytes: 1, Packets: 1, Extra: extra}
+}
+
+func TestMacString(t *testing.T) {
+	assert.Equal(t, "00:1b:54:aa:0f:01", macString(0x001b54aa0f01))
+	assert.Equal(t, "ff:ff:ff:ff:ff:ff", macString(0xffffffffffff))
+	assert.Equal(t, "00:00:00:00:00:01", macString(1))
 }

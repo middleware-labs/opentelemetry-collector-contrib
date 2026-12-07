@@ -27,6 +27,7 @@ type v5Record struct {
 	proto, tcpFlags  uint8
 	bytes, packets   uint32
 	inIf, outIf      uint16
+	srcMac, dstMac   [6]byte // NetFlow v9 only
 }
 
 // netflowV5 builds a NetFlow v5 packet. samplingInterval goes in the header's
@@ -62,7 +63,7 @@ func netflowV5(seq uint32, samplingInterval uint16, recs ...v5Record) []byte {
 // flowset using it.
 func netflowV9(recs ...v5Record) []byte {
 	be := binary.BigEndian
-	fields := [][2]uint16{{8, 4}, {12, 4}, {7, 2}, {11, 2}, {4, 1}, {1, 4}, {2, 4}, {10, 2}, {14, 2}}
+	fields := [][2]uint16{{8, 4}, {12, 4}, {7, 2}, {11, 2}, {4, 1}, {1, 4}, {2, 4}, {10, 2}, {14, 2}, {56, 6}, {80, 6}}
 	tmpl := make([]byte, 8+4*len(fields))
 	be.PutUint16(tmpl[0:], 0) // template flowset
 	be.PutUint16(tmpl[2:], uint16(len(tmpl)))
@@ -72,7 +73,7 @@ func netflowV9(recs ...v5Record) []byte {
 		be.PutUint16(tmpl[8+4*i:], f[0])
 		be.PutUint16(tmpl[10+4*i:], f[1])
 	}
-	const recLen = 4 + 4 + 2 + 2 + 1 + 4 + 4 + 2 + 2
+	const recLen = 4 + 4 + 2 + 2 + 1 + 4 + 4 + 2 + 2 + 6 + 6
 	dataLen := 4 + recLen*len(recs)
 	dataLen += (4 - dataLen%4) % 4
 	data := make([]byte, dataLen)
@@ -89,6 +90,8 @@ func netflowV9(recs ...v5Record) []byte {
 		be.PutUint32(data[o+17:], r.packets)
 		be.PutUint16(data[o+21:], r.inIf)
 		be.PutUint16(data[o+23:], r.outIf)
+		copy(data[o+25:], r.srcMac[:])
+		copy(data[o+31:], r.dstMac[:])
 	}
 	hdr := make([]byte, 20)
 	be.PutUint16(hdr[0:], 9)
@@ -164,6 +167,13 @@ func intAttr(t *testing.T, r plog.LogRecord, key string) int64 {
 	return v.Int()
 }
 
+func sliceAttr(t *testing.T, r plog.LogRecord, key string) []any {
+	t.Helper()
+	v, ok := r.Attributes().Get(key)
+	require.True(t, ok, "missing %s", key)
+	return v.Slice().AsRaw()
+}
+
 func strAttr(t *testing.T, r plog.LogRecord, key string) string {
 	t.Helper()
 	v, ok := r.Attributes().Get(key)
@@ -202,18 +212,26 @@ func TestNetFlowV5MergedAndFlushedOnShutdown(t *testing.T) {
 	assert.Equal(t, int64(3000), intAttr(t, m, "flow.io.bytes"))
 	assert.Equal(t, int64(30), intAttr(t, m, "flow.io.packets"))
 	assert.Equal(t, int64(100), intAttr(t, m, "flow.sampling_rate"))
-	assert.Equal(t, int64(0x12), intAttr(t, m, "flow.tcp_flags"))
+	assert.Equal(t, []any{"SYN", "ACK"}, sliceAttr(t, m, "flow.tcp_flags"), "0x02 | 0x10, as names")
 	assert.Equal(t, int64(4), intAttr(t, m, "flow.sequence_num"))
 	assert.Equal(t, int64(6), intAttr(t, m, "flow.ip_protocol"))
 	assert.Equal(t, "tcp", strAttr(t, m, "network.transport"))
 	assert.Equal(t, "ipv4", strAttr(t, m, "network.type"))
-	assert.Equal(t, "netflow_v5", strAttr(t, m, "flow.type"))
+	assert.Equal(t, "netflow5", strAttr(t, m, "flow.type"))
+	_, hasMac := m.Attributes().Get("source.mac")
+	assert.False(t, hasMac, "NetFlow v5 has no MACs, so none is sent")
 	assert.Equal(t, int64(1), intAttr(t, m, "flow.in_if"))
 	assert.Equal(t, int64(2), intAttr(t, m, "flow.out_if"))
 	assert.Equal(t, "127.0.0.1", strAttr(t, m, "flow.exporter.address"))
 	assert.Equal(t, "default", strAttr(t, m, "flow.namespace"))
 	assert.Equal(t, "default:127.0.0.1", strAttr(t, m, "flow.device.id"))
-	assert.LessOrEqual(t, intAttr(t, m, "flow.start"), intAttr(t, m, "flow.end"))
+	assert.Equal(t, "5555", strAttr(t, m, "source.port"))
+	assert.Equal(t, "443", strAttr(t, m, "destination.port"))
+	assert.Equal(t, int64(0), intAttr(t, m, "flow.dscp"))
+	assert.Equal(t, "CS0", strAttr(t, m, "flow.dscp_name"))
+	start, end := intAttr(t, m, "flow.start"), intAttr(t, m, "flow.end")
+	assert.LessOrEqual(t, start, end)
+	assert.InDelta(t, time.Now().Unix(), end, 3600, "Unix seconds, as in the Datadog payload")
 	assert.NotZero(t, m.Timestamp())
 
 	assert.Equal(t, int64(70), intAttr(t, got["10.99.0.1:5555>10.99.0.2:80"], "flow.io.bytes"))
@@ -241,8 +259,8 @@ func TestNetFlowV5PeriodicFlushAndPortRollup(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond)
 
 	got := records(sink)
-	rolled, ok := got["10.0.0.1:-1>10.0.0.2:443"]
-	require.True(t, ok, "the source port is rolled up to -1: %v", keys(got))
+	rolled, ok := got["10.0.0.1:*>10.0.0.2:443"]
+	require.True(t, ok, "the source port is rolled up to *: %v", keys(got))
 	assert.Equal(t, int64(60), intAttr(t, rolled, "flow.io.bytes"), "the 10th to 15th source ports merge")
 	assert.Equal(t, int64(0), intAttr(t, rolled, "flow.sampling_rate"), "no sampling announced")
 	assert.Equal(t, "site-a:127.0.0.1", strAttr(t, rolled, "flow.device.id"))
@@ -252,7 +270,10 @@ func TestNetFlowV9(t *testing.T) {
 	cfg := testConfig(t)
 	r, sink := startReceiver(t, cfg, true, defaultTick)
 
-	rec := v5Record{src: [4]byte{192, 168, 1, 10}, dst: [4]byte{8, 8, 8, 8}, srcPort: 40000, dstPort: 53, proto: 17, bytes: 120, packets: 2, inIf: 3, outIf: 4}
+	rec := v5Record{
+		src: [4]byte{192, 168, 1, 10}, dst: [4]byte{8, 8, 8, 8}, srcPort: 40000, dstPort: 53, proto: 17, bytes: 120, packets: 2, inIf: 3, outIf: 4,
+		srcMac: [6]byte{0x00, 0x1b, 0x54, 0xaa, 0x0f, 0x01}, dstMac: [6]byte{0xf8, 0x75, 0xa4, 0x00, 0x00, 0xfe},
+	}
 	send(t, cfg.Listeners[0].Port, netflowV9(rec, rec))
 	require.Eventually(t, func() bool { return r.agg.Received() == 2 }, 5*time.Second, 10*time.Millisecond)
 	require.NoError(t, r.Shutdown(t.Context()))
@@ -260,11 +281,13 @@ func TestNetFlowV9(t *testing.T) {
 	got := records(sink)
 	require.Len(t, got, 1)
 	m := got["192.168.1.10:40000>8.8.8.8:53"]
-	assert.Equal(t, "netflow_v9", strAttr(t, m, "flow.type"))
+	assert.Equal(t, "netflow9", strAttr(t, m, "flow.type"))
 	assert.Equal(t, "udp", strAttr(t, m, "network.transport"))
 	assert.Equal(t, int64(240), intAttr(t, m, "flow.io.bytes"))
 	assert.Equal(t, int64(3), intAttr(t, m, "flow.in_if"))
 	assert.Equal(t, int64(4), intAttr(t, m, "flow.out_if"))
+	assert.Equal(t, "00:1b:54:aa:0f:01", strAttr(t, m, "source.mac"))
+	assert.Equal(t, "f8:75:a4:00:00:fe", strAttr(t, m, "destination.mac"))
 }
 
 // A packet that cannot be decoded does not stop the listener.
