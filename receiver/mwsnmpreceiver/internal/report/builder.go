@@ -40,11 +40,15 @@ type DeviceInfo struct {
 	Namespace string
 	// HostName selects whether and how host.name is set; see HostName*.
 	HostName string
+	// Tags are the configured key:value tags (receiver, then subnet or device).
+	// They become resource attributes; a later tag wins for the same key, and
+	// none replaces an attribute the receiver sets itself (device_id, ...).
+	Tags []string
 }
 
 // host.name modes. A network device is not a host, and sysName is often a
 // default ("Switch", "Router") shared by many devices, so by default host.name
-// is not set and the device is identified by host.id, as in the Datadog agent.
+// is not set and the device is identified by device_id, as in the Datadog agent.
 const (
 	// HostNameNone leaves host.name unset (the default).
 	HostNameNone = "none"
@@ -193,7 +197,8 @@ func (b *Builder) Build(dev DeviceInfo, compiled *profile.Compiled, store *snmp.
 		}
 	}
 
-	b.emitBandwidthUtilization(pool, resolver, store, def, ts, now, report)
+	b.emitBandwidthUtilization(pool, resolver, store, def, profileStatic, ts, now)
+	b.emitMemoryUsage(pool, resolver, store, def, profileStatic, ts)
 
 	report.DataPoints = md.DataPointCount()
 	return md, report, errors.Join(errs...)
@@ -216,23 +221,13 @@ func (b *Builder) setResourceAttributes(res pcommon.Resource, dev DeviceInfo,
 	compiled *profile.Compiled, store *snmp.ValueStore, deviceTags map[string]string) {
 
 	attrs := res.Attributes()
-	attrs.PutStr("host.id", dev.ID)
-	attrs.PutStr("snmp.device.ip", dev.Address)
-	if dev.Namespace != "" {
-		attrs.PutStr("snmp.device.namespace", dev.Namespace)
-	}
+	PutDeviceIdentity(attrs, dev)
 	if dev.SysObjectID != "" {
-		attrs.PutStr("snmp.device.sys_object_id", dev.SysObjectID)
-	}
-	if dev.ProfileName != "" {
-		attrs.PutStr("snmp.profile", dev.ProfileName)
-	}
-	if dev.Subnet != "" {
-		attrs.PutStr("snmp.subnet", dev.Subnet)
+		attrs.PutStr(AttrDeviceFieldPfx+"sys_object_id", dev.SysObjectID)
 	}
 
-	// Device inventory fields become resource attributes, mapped onto semconv
-	// names where one exists.
+	// Device inventory fields become resource attributes, under the Datadog
+	// device tag where one exists, else device_<field>.
 	meta := b.deviceMetadata(compiled, store)
 	for field, value := range meta {
 		switch field {
@@ -240,22 +235,22 @@ func (b *Builder) setResourceAttributes(res pcommon.Resource, dev DeviceInfo,
 			// Set once below, so a profile defining both cannot make the
 			// name flip between polls with map iteration order.
 		case "vendor":
-			attrs.PutStr("device.manufacturer", value)
+			attrs.PutStr(AttrDeviceVendor, value)
 		case "model":
-			attrs.PutStr("device.model.identifier", value)
-		case "os_name":
-			attrs.PutStr("os.name", value)
-		case "os_version", "version":
-			attrs.PutStr("os.version", value)
-		case "serial_number":
-			attrs.PutStr("snmp.device.serial_number", value)
+			attrs.PutStr(AttrDeviceModel, value)
+		case "version":
+			// Some profiles call the OS version "version"; os_version wins
+			// when both are defined.
+			if _, ok := meta["os_version"]; !ok {
+				attrs.PutStr(AttrDeviceFieldPfx+"os_version", value)
+			}
 		default:
-			attrs.PutStr("snmp.device."+field, value)
+			attrs.PutStr(AttrDeviceFieldPfx+field, value)
 		}
 	}
 
 	if name := preferredDeviceName(meta); name != "" {
-		attrs.PutStr("snmp.device.name", name)
+		attrs.PutStr(AttrDeviceHostname, name)
 		if dev.HostName == HostNameSysName {
 			attrs.PutStr("host.name", name)
 		}

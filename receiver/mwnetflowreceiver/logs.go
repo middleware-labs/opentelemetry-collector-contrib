@@ -37,12 +37,20 @@ const (
 	attrIPProtocol   = "flow.ip_protocol"
 	attrTCPFlags     = "flow.tcp_flags"
 	attrIPTos        = "flow.ip_tos"
+	attrDSCP         = "flow.dscp"
+	attrDSCPName     = "flow.dscp_name"
 	attrInIf         = "flow.in_if"
 	attrOutIf        = "flow.out_if"
 	attrSrcMask      = "flow.src_mask"
 	attrDstMask      = "flow.dst_mask"
 	attrNextHop      = "flow.next_hop"
 	attrDirection    = "flow.direction"
+
+	// MAC addresses, under the Datadog agent's field names. Only set when
+	// the record has one: NetFlow v9 / IPFIX fields 56, 57, 80, 81, or the
+	// sampled Ethernet header for sFlow.
+	attrSourceMAC      = "source.mac"
+	attrDestinationMAC = "destination.mac"
 
 	// Reverse DNS names of private addresses, under the Datadog agent's
 	// field names (source.reverse_dns_hostname in its payload).
@@ -58,6 +66,11 @@ const (
 )
 
 // buildLogs turns the flows of one flush into log records, one per flow.
+//
+// Values are formatted as in the Datadog agent's payload: ports are strings
+// ("*" when rolled up), start and end are Unix seconds, masks are CIDRs
+// (10.1.0.0/16), TCP flags are names ([SYN ACK]) and flow.type is netflow5,
+// netflow9, ipfix or sflow5.
 //
 // Counts are the sampled counts: flow.io.bytes is not multiplied by
 // flow.sampling_rate (0 when the exporter did not announce one). The backend
@@ -85,9 +98,9 @@ func buildLogs(flushTime time.Time, flows []*flowagg.Flow, hostname func(netip.A
 		a := r.Attributes()
 		a.EnsureCapacity(24)
 		a.PutStr(attrSourceAddress, addrString(f.SrcAddr))
-		a.PutInt(attrSourcePort, int64(f.SrcPort))
+		a.PutStr(attrSourcePort, portString(f.SrcPort))
 		a.PutStr(attrDestinationAddress, addrString(f.DstAddr))
-		a.PutInt(attrDestinationPort, int64(f.DstPort))
+		a.PutStr(attrDestinationPort, portString(f.DstPort))
 		a.PutStr(attrNetworkTransport, getTransportName(f.IPProtocol))
 		a.PutStr(attrNetworkType, getEtypeName(f.EtherType))
 
@@ -96,18 +109,32 @@ func buildLogs(flushTime time.Time, flows []*flowagg.Flow, hostname func(netip.A
 		a.PutInt(attrSamplingRate, int64(f.SamplingRate))
 		a.PutStr(attrType, f.Type)
 		a.PutStr(attrDirection, directionName(f.Direction))
-		a.PutInt(attrStart, int64(f.StartNs))
-		a.PutInt(attrEnd, int64(f.EndNs))
+		a.PutInt(attrStart, int64(f.StartNs/uint64(time.Second)))
+		a.PutInt(attrEnd, int64(f.EndNs/uint64(time.Second)))
 		a.PutInt(attrSequenceNum, int64(f.SequenceNum))
 		a.PutInt(attrIPProtocol, int64(f.IPProtocol))
-		a.PutInt(attrTCPFlags, int64(f.TCPFlags))
+		if flags := tcpFlagList(f.TCPFlags); len(flags) > 0 {
+			s := a.PutEmptySlice(attrTCPFlags)
+			s.EnsureCapacity(len(flags))
+			for _, name := range flags {
+				s.AppendEmpty().SetStr(name)
+			}
+		}
 		a.PutInt(attrIPTos, int64(f.Tos))
+		a.PutInt(attrDSCP, int64(f.Tos>>2))
+		a.PutStr(attrDSCPName, dscpName(f.Tos))
 		a.PutInt(attrInIf, int64(f.InputInterface))
 		a.PutInt(attrOutIf, int64(f.OutputInterface))
-		a.PutInt(attrSrcMask, int64(f.SrcMask))
-		a.PutInt(attrDstMask, int64(f.DstMask))
+		a.PutStr(attrSrcMask, cidr(f.SrcAddr, f.SrcMask))
+		a.PutStr(attrDstMask, cidr(f.DstAddr, f.DstMask))
 		if f.NextHop.IsValid() && !f.NextHop.IsUnspecified() {
 			a.PutStr(attrNextHop, f.NextHop.String())
+		}
+		if f.SrcMac != 0 {
+			a.PutStr(attrSourceMAC, macString(f.SrcMac))
+		}
+		if f.DstMac != 0 {
+			a.PutStr(attrDestinationMAC, macString(f.DstMac))
 		}
 
 		if hostname != nil {
@@ -144,6 +171,21 @@ func directionName(d uint32) string {
 		return "egress"
 	}
 	return "ingress"
+}
+
+// macString formats the low 48 bits as aa:bb:cc:dd:ee:ff, as the Datadog
+// agent does (comp/netflow/format.MacAddress).
+func macString(v uint64) string {
+	const hexDigits = "0123456789abcdef"
+	b := make([]byte, 0, 17)
+	for shift := 40; shift >= 0; shift -= 8 {
+		if shift != 40 {
+			b = append(b, ':')
+		}
+		o := byte(v >> uint(shift))
+		b = append(b, hexDigits[o>>4], hexDigits[o&0xf])
+	}
+	return string(b)
 }
 
 func addrString(a netip.Addr) string {

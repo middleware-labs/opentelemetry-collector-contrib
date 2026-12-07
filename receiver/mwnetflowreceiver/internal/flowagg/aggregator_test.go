@@ -63,7 +63,7 @@ func newTestAggregator(cfg Config) (*Aggregator, *recorder) {
 func flow(srcPort, dstPort int32, bytes uint64) *Flow {
 	return &Flow{
 		Namespace:    "default",
-		Type:         "netflow_v5",
+		Type:         "netflow5",
 		Exporter:     netip.MustParseAddr("172.30.0.2"),
 		SrcAddr:      netip.MustParseAddr("10.0.0.1"),
 		DstAddr:      netip.MustParseAddr("10.0.0.2"),

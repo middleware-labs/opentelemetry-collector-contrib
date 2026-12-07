@@ -11,6 +11,7 @@ import (
 	"github.com/gosnmp/gosnmp"
 	"go.opentelemetry.io/collector/component/componenttest"
 	"go.opentelemetry.io/collector/consumer/consumertest"
+	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/receiver/receivertest"
 
 	"github.com/open-telemetry/opentelemetry-collector-contrib/receiver/mwsnmpreceiver/internal/discovery"
@@ -115,8 +116,8 @@ func TestInventoryFlow(t *testing.T) {
 		if !ev.scopeMark {
 			t.Fatal("scope is missing otel.entity.event_as_log")
 		}
-		if ev.resource["host.id"] == nil {
-			t.Fatal("resource is missing host.id")
+		if ev.resource["device_id"] == nil {
+			t.Fatal("resource is missing device_id")
 		}
 	}
 	var device entityEvent
@@ -126,7 +127,7 @@ func TestInventoryFlow(t *testing.T) {
 			break
 		}
 	}
-	if device.id["host.id"] != "default:10.0.0.1" {
+	if device.id["device_id"] != "default:10.0.0.1" {
 		t.Errorf("device id = %v", device.id)
 	}
 	if device.attrs["name"] != "switch-10.0.0.1" {
@@ -180,13 +181,13 @@ func TestInventoryTracker(t *testing.T) {
 	port := func(status int64) report.Record {
 		return report.Record{
 			EntityType: report.EntityInterface,
-			ID:         []report.KV{{Key: "host.id", Value: "d"}, {Key: "interface_index", Value: int64(1)}},
+			ID:         []report.KV{{Key: "device_id", Value: "d"}, {Key: "interface_index", Value: int64(1)}},
 			Attributes: map[string]any{"oper_status": status},
 		}
 	}
 	other := report.Record{
 		EntityType: report.EntityInterface,
-		ID:         []report.KV{{Key: "host.id", Value: "d"}, {Key: "interface_index", Value: int64(2)}},
+		ID:         []report.KV{{Key: "device_id", Value: "d"}, {Key: "interface_index", Value: int64(2)}},
 		Attributes: map[string]any{"oper_status": int64(1)},
 	}
 
@@ -248,7 +249,7 @@ func TestMinimalResourceHasNoHostName(t *testing.T) {
 	if _, ok := m.Get("host.name"); ok {
 		t.Error("minimal resource must not set host.name")
 	}
-	if v, _ := m.Get("host.id"); v.Str() != "10.0.0.9" {
+	if v, _ := m.Get("device_id"); v.Str() != "10.0.0.9" {
 		t.Errorf("host.id = %v", v.AsString())
 	}
 }
@@ -276,15 +277,15 @@ func TestNamespaceInDeviceID(t *testing.T) {
 		return len(metrics.AllMetrics()) > 0 && len(logs.AllLogs()) > 0
 	})
 	res := metrics.AllMetrics()[0].ResourceMetrics().At(0).Resource().Attributes()
-	if v, _ := res.Get("host.id"); v.Str() != "site-a:10.0.0.1" {
+	if v, _ := res.Get("device_id"); v.Str() != "site-a:10.0.0.1" {
 		t.Errorf("metric host.id = %q, want site-a:10.0.0.1", v.Str())
 	}
-	if v, _ := res.Get("snmp.device.namespace"); v.Str() != "site-a" {
+	if v, _ := res.Get("device_namespace"); v.Str() != "site-a" {
 		t.Errorf("metric snmp.device.namespace = %q", v.Str())
 	}
 	for _, ev := range entityEvents(logs) {
-		if ev.id["host.id"] != "site-a:10.0.0.1" {
-			t.Errorf("record host.id = %v, want site-a:10.0.0.1", ev.id["host.id"])
+		if ev.id["device_id"] != "site-a:10.0.0.1" {
+			t.Errorf("record device_id = %v, want site-a:10.0.0.1", ev.id["device_id"])
 		}
 		if ev.entityType == report.EntityDevice && ev.attrs["namespace"] != "site-a" {
 			t.Errorf("device record namespace = %v", ev.attrs["namespace"])
@@ -481,4 +482,66 @@ func TestUnconnectedSocketFallback(t *testing.T) {
 		t.Errorf("unconnected socket used %d times, want every poll", unconnected)
 	}
 	_ = r
+}
+
+// Configured tags (receiver, then subnet) become resource attributes on the
+// metrics and on the inventory, like Datadog instance and autodiscovery tags.
+// The subnet's tag wins for the same key, and no tag replaces device_id.
+func TestTagsOnMetricsAndInventory(t *testing.T) {
+	f := newFleet("public", "10.0.0.1")
+	cfg := subnetTestConfig("10.0.0.0/30", "public")
+	cfg.Tags = []string{"env:lab", "device_id:spoofed"}
+	cfg.Subnets[0].Tags = []string{"geolocation:mumbai-dc1", "env:prod"}
+	r, err := newReceiver(cfg, receivertest.NewNopSettings(componentType), new(consumertest.MetricsSink))
+	if err != nil {
+		t.Fatal(err)
+	}
+	metrics := r.metricsConsumer.(*consumertest.MetricsSink)
+	logs := new(consumertest.LogsSink)
+	r.logsConsumer = logs
+	r.dial = f.dial
+	if err := r.Start(context.Background(), componenttest.NewNopHost()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown(context.Background()) })
+
+	waitFor(t, 5*time.Second, "metrics and records", func() bool {
+		return len(metrics.AllMetrics()) > 0 && len(logs.AllLogs()) > 0
+	})
+	want := map[string]string{"geolocation": "mumbai-dc1", "env": "prod", "device_id": "default:10.0.0.1"}
+	check := func(what string, attrs pcommon.Map) {
+		for k, v := range want {
+			if got, _ := attrs.Get(k); got.Str() != v {
+				t.Errorf("%s %s = %q, want %q", what, k, got.Str(), v)
+			}
+		}
+	}
+	check("metric resource", metrics.AllMetrics()[0].ResourceMetrics().At(0).Resource().Attributes())
+	check("inventory resource", logs.AllLogs()[0].ResourceLogs().At(0).Resource().Attributes())
+}
+
+func TestTagsPerDevice(t *testing.T) {
+	cfg := createDefaultConfig().(*Config)
+	cfg.Tags = []string{"env:lab"}
+	cfg.Devices = []DeviceConfig{{Endpoint: "10.9.9.1", Tags: []string{"geolocation:bengaluru-br1"}}}
+	r := &snmpReceiver{cfg: cfg}
+	got := r.deviceInfo(discovery.Device{Address: "10.9.9.1", Static: true}, "").Tags
+	if strings.Join(got, ",") != "env:lab,geolocation:bengaluru-br1" {
+		t.Errorf("tags = %v", got)
+	}
+}
+
+func TestTagValidation(t *testing.T) {
+	for _, tag := range []string{"prod", "geolocation:", ":mumbai", " : "} {
+		cfg := subnetTestConfig("10.0.0.0/30", "public")
+		cfg.Subnets[0].Tags = []string{tag}
+		if cfg.Validate() == nil {
+			t.Errorf("tag %q accepted; tags must be key:value", tag)
+		}
+	}
+	cfg := subnetTestConfig("10.0.0.0/30", "public")
+	cfg.Tags = []string{"geolocation:mumbai-dc1", "url:http://x"}
+	if err := cfg.Validate(); err != nil {
+		t.Errorf("valid tags rejected: %v", err)
+	}
 }

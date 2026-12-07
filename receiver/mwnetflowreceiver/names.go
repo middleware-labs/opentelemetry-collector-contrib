@@ -3,6 +3,13 @@
 
 package mwnetflowreceiver // import "github.com/open-telemetry/opentelemetry-collector-contrib/receiver/mwnetflowreceiver"
 
+import (
+	"net/netip"
+	"strconv"
+
+	"github.com/open-telemetry/opentelemetry-collector-contrib/receiver/mwnetflowreceiver/internal/flowagg"
+)
+
 // The name tables are the upstream netflowreceiver's (parser.go), so both
 // receivers name protocols the same way.
 
@@ -173,13 +180,26 @@ var (
 		145: "nsh",
 	}
 
+	// flowTypeNames are the Datadog agent's flow type values
+	// (comp/netflow/common.FlowType), so flows filter the same way.
 	flowTypeNames = map[int32]string{
 		0: "unknown",
-		1: "sflow_5",
-		2: "netflow_v5",
-		3: "netflow_v9",
+		1: "sflow5",
+		2: "netflow5",
+		3: "netflow9",
 		4: "ipfix",
 	}
+
+	// dscpNames are the Datadog agent's DSCP names (comp/netflow/format).
+	dscpNames = map[uint32]string{
+		0: "CS0", 1: "LE", 8: "CS1", 10: "AF11", 12: "AF12", 14: "AF13",
+		16: "CS2", 18: "AF21", 20: "AF22", 22: "AF23", 24: "CS3", 26: "AF31",
+		28: "AF32", 30: "AF33", 32: "CS4", 34: "AF41", 36: "AF42", 38: "AF43",
+		40: "CS5", 44: "VOICE-ADMIT", 45: "NQB", 46: "EF", 48: "CS6", 56: "CS7",
+	}
+
+	// tcpFlagNames are in bit order, as the Datadog agent lists them.
+	tcpFlagNames = []string{"FIN", "SYN", "RST", "PSH", "ACK", "URG"}
 )
 
 func getEtypeName(etype uint32) string {
@@ -194,6 +214,48 @@ func getTransportName(proto uint32) string {
 		return name
 	}
 	return "unknown"
+}
+
+// dscpName names the DSCP of a ToS byte (its top 6 bits), as the Datadog
+// agent does: DSCP-<n> when the code point has no name.
+func dscpName(tos uint32) string {
+	if name, ok := dscpNames[tos>>2]; ok {
+		return name
+	}
+	return "DSCP-" + strconv.FormatUint(uint64(tos>>2), 10)
+}
+
+// tcpFlagList names the flags set in a TCP flags byte (FIN to URG), e.g. 0x12
+// is [SYN ACK].
+func tcpFlagList(flags uint32) []string {
+	var out []string
+	for i, name := range tcpFlagNames {
+		if flags&(1<<i) != 0 {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// portString formats a port as the Datadog agent does: "*" for a rolled-up
+// (ephemeral) port.
+func portString(port int32) string {
+	if port == flowagg.EphemeralPort {
+		return "*"
+	}
+	return strconv.Itoa(int(port))
+}
+
+// cidr is the network of an address and prefix length, as the Datadog agent
+// formats masks: 10.1.2.3 with 16 is 10.1.0.0/16. Without a usable address it
+// is only /<length>.
+func cidr(a netip.Addr, bits uint32) string {
+	if a.IsValid() && int(bits) <= a.BitLen() {
+		if p, err := a.Prefix(int(bits)); err == nil {
+			return p.String()
+		}
+	}
+	return "/" + strconv.FormatUint(uint64(bits), 10)
 }
 
 func getFlowTypeName(flowType int32) string {

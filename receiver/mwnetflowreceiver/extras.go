@@ -133,6 +133,7 @@ func applyExtras(f *flowagg.Flow, e recordExtras, biflow bool) *flowagg.Flow {
 	rev.SrcAddr, rev.DstAddr = f.DstAddr, f.SrcAddr
 	rev.SrcPort, rev.DstPort = f.DstPort, f.SrcPort
 	rev.SrcMask, rev.DstMask = f.DstMask, f.SrcMask
+	rev.SrcMac, rev.DstMac = f.DstMac, f.SrcMac
 	rev.InputInterface, rev.OutputInterface = f.OutputInterface, f.InputInterface
 	rev.Bytes, rev.Packets = e.respOctets, e.respPackets
 	rev.Direction = flowagg.DirectionEgress
