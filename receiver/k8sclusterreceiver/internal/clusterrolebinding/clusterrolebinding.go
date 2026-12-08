@@ -24,10 +24,11 @@ const (
 // Transform transforms the clusterrolebinding to remove the fields.
 // IMPORTANT: Make sure to update this function before using new clusterrolebinding fields.
 func Transform(rb *rbacv1.ClusterRoleBinding) *rbacv1.ClusterRoleBinding {
-	newCRB := &rbacv1.ClusterRoleBinding{
-		ObjectMeta: metadata.TransformObjectMeta(rb.ObjectMeta),
+	return &rbacv1.ClusterRoleBinding{
+		ObjectMeta: metadata.TransformObjectMetaWithAnnotations(rb.ObjectMeta),
+		Subjects:   rb.Subjects,
+		RoleRef:    rb.RoleRef,
 	}
-	return newCRB
 }
 
 func RecordMetrics(mb *imetadata.MetricsBuilder, crbind *rbacv1.ClusterRoleBinding, ts pcommon.Timestamp) {
@@ -37,8 +38,8 @@ func RecordMetrics(mb *imetadata.MetricsBuilder, crbind *rbacv1.ClusterRoleBindi
 	rb.SetK8sClusterrolebindingUID(string(crbind.GetUID()))
 	rb.SetK8sClusterrolebindingName(crbind.GetName())
 	rb.SetK8sClusterName("unknown")
-	rb.SetK8sClusterrolebindingLabels(mapToString(crbind.GetLabels(), "&"))
-	rb.SetK8sClusterrolebindingAnnotations(mapToString(crbind.GetAnnotations(), "&"))
+	rb.SetK8sClusterrolebindingLabels(metadata.JoinKeyValues(crbind.GetLabels(), "&"))
+	rb.SetK8sClusterrolebindingAnnotations(metadata.JoinKeyValues(crbind.GetAnnotations(), "&"))
 	rb.SetK8sClusterrolebindingStartTime(crbind.GetCreationTimestamp().String())
 	rb.SetK8sClusterrolebindingType("ClusterRoleBinding")
 	rb.SetK8sClusterrolebindingSubjects(convertSubjectsToString(crbind.Subjects))
@@ -47,14 +48,6 @@ func RecordMetrics(mb *imetadata.MetricsBuilder, crbind *rbacv1.ClusterRoleBindi
 		crbind.RoleRef.Kind,
 		crbind.RoleRef.Name))
 	mb.EmitForResource(metadata.WithResource(rb.Emit()))
-}
-
-func mapToString(m map[string]string, seperator string) string {
-	var res []string
-	for k, v := range m {
-		res = append(res, fmt.Sprintf("%s=%s", k, v))
-	}
-	return strings.Join(res, seperator)
 }
 
 func convertSubjectsToString(subjects []rbacv1.Subject) string {

@@ -57,19 +57,25 @@ type DataCollector struct {
 	nodeConditionsToReport   []string
 	allocatableTypesToReport []string
 	metricsBuilder           *metadata.MetricsBuilder
+	skipRules                SkipRules
 }
 
 // NewDataCollector returns a DataCollector.
 func NewDataCollector(set receiver.Settings, ms *metadata.Store,
 	metricsBuilderConfig metadata.MetricsBuilderConfig, nodeConditionsToReport, allocatableTypesToReport []string,
+	options ...Option,
 ) *DataCollector {
-	return &DataCollector{
+	dc := &DataCollector{
 		settings:                 set,
 		metadataStore:            ms,
 		nodeConditionsToReport:   nodeConditionsToReport,
 		allocatableTypesToReport: allocatableTypesToReport,
 		metricsBuilder:           metadata.NewMetricsBuilder(metricsBuilderConfig, set),
 	}
+	for _, option := range options {
+		option(dc)
+	}
+	return dc
 }
 
 func (dc *DataCollector) CollectMetricData(currentTime time.Time) pmetric.Metrics {
@@ -77,7 +83,11 @@ func (dc *DataCollector) CollectMetricData(currentTime time.Time) pmetric.Metric
 	customRMs := pmetric.NewResourceMetricsSlice()
 
 	dc.metadataStore.ForEach(gvk.Pod, func(o any) {
-		pod.RecordMetrics(dc.settings.Logger, dc.metricsBuilder, o.(*corev1.Pod), dc.metadataStore, ts)
+		p := o.(*corev1.Pod)
+		if dc.skipRules.skipPod(p, currentTime) {
+			return
+		}
+		pod.RecordMetrics(dc.settings.Logger, dc.metricsBuilder, p, ts)
 	})
 	dc.metadataStore.ForEach(gvk.Node, func(o any) {
 		crm := node.CustomMetrics(dc.settings, dc.metricsBuilder.NewResourceBuilder(), o.(*corev1.Node),
@@ -86,12 +96,6 @@ func (dc *DataCollector) CollectMetricData(currentTime time.Time) pmetric.Metric
 			crm.MoveTo(customRMs.AppendEmpty())
 		}
 		node.RecordMetrics(dc.metricsBuilder, o.(*corev1.Node), ts)
-	})
-	dc.metadataStore.ForEach(gvk.PersistentVolume, func(o any) {
-		persistentvolume.RecordMetrics(dc.metricsBuilder, o.(*corev1.PersistentVolume), ts)
-	})
-	dc.metadataStore.ForEach(gvk.PersistentVolumeClaim, func(o any) {
-		persistentvolumeclaim.RecordMetrics(dc.metricsBuilder, o.(*corev1.PersistentVolumeClaim), ts)
 	})
 	dc.metadataStore.ForEach(gvk.Role, func(o any) {
 		role.RecordMetrics(dc.metricsBuilder, o.(*rbacv1.Role), ts)
@@ -124,7 +128,11 @@ func (dc *DataCollector) CollectMetricData(currentTime time.Time) pmetric.Metric
 		deployment.RecordMetrics(dc.metricsBuilder, o.(*appsv1.Deployment), ts)
 	})
 	dc.metadataStore.ForEach(gvk.ReplicaSet, func(o any) {
-		replicaset.RecordMetrics(dc.metricsBuilder, o.(*appsv1.ReplicaSet), ts)
+		rs := o.(*appsv1.ReplicaSet)
+		if dc.skipRules.skipReplicaSet(rs) {
+			return
+		}
+		replicaset.RecordMetrics(dc.metricsBuilder, rs, ts)
 	})
 	dc.metadataStore.ForEach(gvk.DaemonSet, func(o any) {
 		daemonset.RecordMetrics(dc.metricsBuilder, o.(*appsv1.DaemonSet), ts)
@@ -134,7 +142,11 @@ func (dc *DataCollector) CollectMetricData(currentTime time.Time) pmetric.Metric
 	})
 
 	dc.metadataStore.ForEach(gvk.Job, func(o any) {
-		jobs.RecordMetrics(dc.metricsBuilder, o.(*batchv1.Job), ts)
+		job := o.(*batchv1.Job)
+		if dc.skipRules.skipJob(job, currentTime) {
+			return
+		}
+		jobs.RecordMetrics(dc.metricsBuilder, job, ts)
 	})
 	dc.metadataStore.ForEach(gvk.CronJob, func(o any) {
 		cronjob.RecordMetrics(dc.metricsBuilder, o.(*batchv1.CronJob), ts)

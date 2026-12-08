@@ -14,6 +14,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/cache"
@@ -74,7 +75,7 @@ func Transform(pod *corev1.Pod) *corev1.Pod {
 	return newPod
 }
 
-func RecordMetrics(logger *zap.Logger, mb *metadata.MetricsBuilder, pod *corev1.Pod, mc *metadata.Store, ts pcommon.Timestamp) {
+func RecordMetrics(logger *zap.Logger, mb *metadata.MetricsBuilder, pod *corev1.Pod, ts pcommon.Timestamp) {
 	var jobName, jobUID string
 	ownerReference := findOwnerWithKind(pod.OwnerReferences, constants.K8sKindJob)
 	if ownerReference != nil && ownerReference.Kind == constants.K8sKindJob {
@@ -91,13 +92,6 @@ func RecordMetrics(logger *zap.Logger, mb *metadata.MetricsBuilder, pod *corev1.
 	e.SetK8sNamespaceName(pod.Namespace)
 	e.SetK8sNodeName(pod.Spec.NodeName)
 	e.SetK8sPodStartTime(pod.GetCreationTimestamp().String())
-	// Resolve the owning service read-only from the service store instead of from a
-	// label stamped onto the (shared, cache-owned) pod object, which used to race.
-	if mc != nil {
-		if svcName, ok := service.GetPodServiceName(pod, mc.Get(gvk.Service)); ok {
-			e.SetK8sServiceName(svcName)
-		}
-	}
 	e.SetK8sServiceaccountName(pod.Spec.ServiceAccountName)
 	eb := mb.ForK8sPod(e)
 	eb.RecordK8sPodPhaseDataPoint(ts, int64(phaseToInt(pod.Status.Phase)))
@@ -336,4 +330,25 @@ func findOwnerWithKind(ors []v1.OwnerReference, kind string) *v1.OwnerReference 
 		}
 	}
 	return nil
+}
+
+// FinishedAt returns when a Succeeded or Failed pod finished: the latest container termination
+// time. A finished pod whose containers never ran, such as one the kubelet rejected at
+// admission, has no termination time, so its creation time is used. It returns nil for a pod
+// that has not finished.
+func FinishedAt(pod *corev1.Pod) *metav1.Time {
+	if pod.Status.Phase != corev1.PodSucceeded && pod.Status.Phase != corev1.PodFailed {
+		return nil
+	}
+	var latest *metav1.Time
+	for i := range pod.Status.ContainerStatuses {
+		terminated := pod.Status.ContainerStatuses[i].State.Terminated
+		if terminated != nil && (latest == nil || terminated.FinishedAt.After(latest.Time)) {
+			latest = &terminated.FinishedAt
+		}
+	}
+	if latest == nil {
+		return &pod.CreationTimestamp
+	}
+	return latest
 }

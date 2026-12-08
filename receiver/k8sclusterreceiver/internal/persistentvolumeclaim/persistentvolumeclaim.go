@@ -80,7 +80,7 @@ func RecordMetrics(mb *metadata.MetricsBuilder, pvc *corev1.PersistentVolumeClai
 	e.SetK8sPersistentvolumeclaimAccessModes(sliceToString(pvc.Spec.AccessModes, ","))
 	e.SetK8sPersistentvolumeclaimFinalizers(strings.Join(pvc.Finalizers, ","))
 	e.SetK8sPersistentvolumeclaimStartTime(pvc.GetCreationTimestamp().String())
-	e.SetK8sPersistentvolumeclaimAnnotations(mapToString(pvc.GetAnnotations(), "&"))
+	e.SetK8sPersistentvolumeclaimAnnotations(metadata.JoinKeyValues(pvc.GetAnnotations(), "&"))
 	e.SetK8sPersistentvolumeclaimVolumeName(pvc.Spec.VolumeName)
 	e.SetK8sPersistentvolumeclaimType("PersistentVolumeClaim")
 
@@ -99,14 +99,6 @@ func RecordMetrics(mb *metadata.MetricsBuilder, pvc *corev1.PersistentVolumeClai
 		eb.RecordK8sPersistentvolumeclaimStorageCapacityDataPoint(ts, storage.Value())
 	}
 	eb.Emit()
-}
-
-func mapToString(m map[string]string, seperator string) string {
-	var res []string
-	for k, v := range m {
-		res = append(res, fmt.Sprintf("%s=%s", k, v))
-	}
-	return strings.Join(res, seperator)
 }
 
 func sliceToString(s []corev1.PersistentVolumeAccessMode, seperator string) string {

@@ -24,10 +24,12 @@ const (
 // Transform transforms the ingress to remove the fields.
 // IMPORTANT: Make sure to update this function before using new ingress fields.
 func Transform(r *netv1.Ingress) *netv1.Ingress {
-	newI := &netv1.Ingress{
-		ObjectMeta: metadata.TransformObjectMeta(r.ObjectMeta),
+	return &netv1.Ingress{
+		ObjectMeta: metadata.TransformObjectMetaWithAnnotations(r.ObjectMeta),
+		Spec: netv1.IngressSpec{
+			Rules: r.Spec.Rules,
+		},
 	}
-	return newI
 }
 
 func RecordMetrics(mb *imetadata.MetricsBuilder, i *netv1.Ingress, ts pcommon.Timestamp) {
@@ -38,20 +40,12 @@ func RecordMetrics(mb *imetadata.MetricsBuilder, i *netv1.Ingress, ts pcommon.Ti
 	rb.SetK8sIngressName(i.GetName())
 	rb.SetK8sClusterName("unknown")
 	rb.SetK8sIngressNamespace(i.GetNamespace())
-	rb.SetK8sIngressLabels(mapToString(i.GetLabels(), "&"))
-	rb.SetK8sIngressAnnotations(mapToString(i.GetAnnotations(), "&"))
+	rb.SetK8sIngressLabels(metadata.JoinKeyValues(i.GetLabels(), "&"))
+	rb.SetK8sIngressAnnotations(metadata.JoinKeyValues(i.GetAnnotations(), "&"))
 	rb.SetK8sIngressStartTime(i.GetCreationTimestamp().String())
 	rb.SetK8sIngressType("Ingress")
 	rb.SetK8sIngressRules(convertIngressRulesToString(i.Spec.Rules))
 	mb.EmitForResource(metadata.WithResource(rb.Emit()))
-}
-
-func mapToString(m map[string]string, seperator string) string {
-	var res []string
-	for k, v := range m {
-		res = append(res, fmt.Sprintf("%s=%s", k, v))
-	}
-	return strings.Join(res, seperator)
 }
 
 func convertIngressRulesToString(rules []netv1.IngressRule) string {

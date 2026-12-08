@@ -169,6 +169,15 @@ func (rw *resourceWatcher) prepareSharedInformerFactory() error {
 		supportedKinds["PersistentVolumeClaim"] = []schema.GroupVersionKind{gvk.PersistentVolumeClaim}
 	}
 
+	// Disabled kinds get no informer, so a kind the collector may not list cannot block the
+	// initial cache sync.
+	for kind, gvks := range supportedKinds {
+		if rw.config.isKindDisabled(gvks[0].Kind) {
+			rw.logger.Info("Not watching disabled kind", zap.String("kind", gvks[0].Kind))
+			delete(supportedKinds, kind)
+		}
+	}
+
 	for kind, gvks := range supportedKinds {
 		anySupported := false
 		for _, gvk := range gvks {
@@ -187,7 +196,7 @@ func (rw *resourceWatcher) prepareSharedInformerFactory() error {
 		}
 	}
 
-	if rw.osQuotaClient != nil {
+	if rw.osQuotaClient != nil && !rw.config.isKindDisabled(gvk.ClusterResourceQuota.Kind) {
 		quotaFactory := quotainformersv1.NewSharedInformerFactory(rw.osQuotaClient, 0)
 		rw.setupInformer(gvk.ClusterResourceQuota, metadata.ClusterWideInformerKey, quotaFactory.Quota().V1().ClusterResourceQuotas().Informer())
 		rw.informerFactories = append(rw.informerFactories, quotaFactory)
@@ -434,12 +443,6 @@ func (rw *resourceWatcher) setupInformer(gvk schema.GroupVersionKind, namespace 
 func (rw *resourceWatcher) onAdd(obj any) {
 	rw.waitForInitialInformerSync()
 
-	// Note: we intentionally do not decorate cached pod/service objects with the
-	// resolved service name here. Informers hand event handlers pointers into the
-	// shared cache, which must be treated as read-only; mutating them races with
-	// other informer goroutines (see objMetadata / pod.RecordMetrics, which resolve
-	// the service name read-only from the Service store at emit time instead).
-
 	// Sync metadata only if there's at least one destination for it to sent.
 	if !rw.hasDestination() {
 		return
@@ -454,12 +457,6 @@ func (rw *resourceWatcher) hasDestination() bool {
 
 func (rw *resourceWatcher) onUpdate(oldObj, newObj any) {
 	rw.waitForInitialInformerSync()
-
-	// The pod<->service name association is resolved read-only from the Service
-	// store when metadata/metrics are emitted (see objMetadata and
-	// pod.RecordMetrics), so no cross-store label decoration is done here. Doing
-	// it in the handler would mutate shared informer-cache objects and race with
-	// other informer goroutines.
 
 	// Sync metadata only if there's at least one destination for it to sent.
 	if !rw.hasDestination() {

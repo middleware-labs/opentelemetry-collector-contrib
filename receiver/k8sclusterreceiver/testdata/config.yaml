@@ -8,3 +8,8 @@ k8s_cluster/all_settings:
 k8s_cluster/partial_settings:
   collection_interval: 30s
   distribution: openshift
+k8s_cluster/idle_objects:
+  disabled_kinds: [ ClusterRole, clusterrolebinding ]
+  skip_idle_replicasets: true
+  finished_job_retention: 1h
+  finished_pod_retention: 30m

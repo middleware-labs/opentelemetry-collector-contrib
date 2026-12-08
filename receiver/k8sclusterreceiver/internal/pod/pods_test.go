@@ -46,7 +46,7 @@ func TestPodAndContainerMetricsReportCPUMetrics(t *testing.T) {
 
 	ts := pcommon.Timestamp(time.Now().UnixNano())
 	mb := metadata.NewMetricsBuilder(metadata.NewDefaultMetricsBuilderConfig(), receivertest.NewNopSettings(metadata.Type))
-	RecordMetrics(zap.NewNop(), mb, pod, nil, ts)
+	RecordMetrics(zap.NewNop(), mb, pod, ts)
 	m := mb.Emit()
 	expected, err := golden.ReadMetrics(filepath.Join("testdata", "expected.yaml"))
 	require.NoError(t, err)
@@ -73,7 +73,7 @@ func TestPodStatusReasonAndContainerMetricsReportCPUMetrics(t *testing.T) {
 	mbc.ResourceAttributes.K8sContainerStatusLastTerminatedReason.Enabled = true
 	ts := pcommon.Timestamp(time.Now().UnixNano())
 	mb := metadata.NewMetricsBuilder(mbc, receivertest.NewNopSettings(metadata.Type))
-	RecordMetrics(zap.NewNop(), mb, pod, nil, ts)
+	RecordMetrics(zap.NewNop(), mb, pod, ts)
 	m := mb.Emit()
 
 	expected, err := golden.ReadMetrics(filepath.Join("testdata", "expected_evicted.yaml"))
@@ -620,7 +620,7 @@ func TestPodContainerStateMetrics(t *testing.T) {
 	mbc.Metrics.K8sContainerStatusState.Enabled = true
 	ts := pcommon.Timestamp(time.Now().UnixNano())
 	mb := metadata.NewMetricsBuilder(mbc, receivertest.NewNopSettings(metadata.Type))
-	RecordMetrics(zap.NewNop(), mb, pod, nil, ts)
+	RecordMetrics(zap.NewNop(), mb, pod, ts)
 	m := mb.Emit()
 
 	expected, err := golden.ReadMetrics(filepath.Join("testdata", "expected_container_state.yaml"))
@@ -658,7 +658,7 @@ func TestPodContainerReasonMetrics(t *testing.T) {
 	mbc.Metrics.K8sContainerStatusReason.Enabled = true
 	ts := pcommon.Timestamp(time.Now().UnixNano())
 	mb := metadata.NewMetricsBuilder(mbc, receivertest.NewNopSettings(metadata.Type))
-	RecordMetrics(zap.NewNop(), mb, pod, nil, ts)
+	RecordMetrics(zap.NewNop(), mb, pod, ts)
 	m := mb.Emit()
 
 	expected, err := golden.ReadMetrics(filepath.Join("testdata", "expected_container_reason.yaml"))
@@ -746,4 +746,25 @@ func TestGetObjectFromStore_ReturnsError(t *testing.T) {
 
 	require.Error(t, err)
 	require.Nil(t, obj)
+}
+
+// Pod resources carry no k8s.service.name: a pod can sit behind several services, so one
+// value would be a guess. Services keep their own k8s.service.name.
+func TestPodMetricsHaveNoServiceName(t *testing.T) {
+	pod := testutils.NewPodWithContainer(
+		"1",
+		testutils.NewPodSpecWithContainer("container-name"),
+		testutils.NewPodStatusWithContainer("container-name", containerIDWithPrefix("container-id")),
+	)
+
+	mb := metadata.NewMetricsBuilder(metadata.NewDefaultMetricsBuilderConfig(), receivertest.NewNopSettings(metadata.Type))
+	RecordMetrics(zap.NewNop(), mb, pod, pcommon.Timestamp(time.Now().UnixNano()))
+	m := mb.Emit()
+
+	require.Positive(t, m.ResourceMetrics().Len())
+	for i := 0; i < m.ResourceMetrics().Len(); i++ {
+		attributes := m.ResourceMetrics().At(i).Resource().Attributes()
+		_, found := attributes.Get("k8s.service.name")
+		assert.False(t, found, "resource %v", attributes.AsRaw())
+	}
 }

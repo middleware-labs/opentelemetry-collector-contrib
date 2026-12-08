@@ -1,7 +1,6 @@
 package clusterrole
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
@@ -24,10 +23,10 @@ const (
 // Transform transforms the clusterrole to remove the fields.
 // IMPORTANT: Make sure to update this function before using new clusterrole fields.
 func Transform(r *rbacv1.ClusterRole) *rbacv1.ClusterRole {
-	newCR := &rbacv1.ClusterRole{
-		ObjectMeta: metadata.TransformObjectMeta(r.ObjectMeta),
+	return &rbacv1.ClusterRole{
+		ObjectMeta: metadata.TransformObjectMetaWithAnnotations(r.ObjectMeta),
+		Rules:      r.Rules,
 	}
-	return newCR
 }
 
 func RecordMetrics(mb *imetadata.MetricsBuilder, cr *rbacv1.ClusterRole, ts pcommon.Timestamp) {
@@ -39,18 +38,10 @@ func RecordMetrics(mb *imetadata.MetricsBuilder, cr *rbacv1.ClusterRole, ts pcom
 	rb.SetK8sClusterName("unknown")
 	rb.SetK8sClusterroleType("ClusterRole")
 	rb.SetK8sClusterroleStartTime(cr.GetCreationTimestamp().String())
-	rb.SetK8sClusterroleLabels(mapToString(cr.GetLabels(), "&"))
-	rb.SetK8sClusterroleAnnotations(mapToString(cr.GetAnnotations(), "&"))
+	rb.SetK8sClusterroleLabels(metadata.JoinKeyValues(cr.GetLabels(), "&"))
+	rb.SetK8sClusterroleAnnotations(metadata.JoinKeyValues(cr.GetAnnotations(), "&"))
 	rb.SetK8sClusterroleRules(convertRulesToString(cr.Rules))
 	mb.EmitForResource(metadata.WithResource(rb.Emit()))
-}
-
-func mapToString(m map[string]string, seperator string) string {
-	var res []string
-	for k, v := range m {
-		res = append(res, fmt.Sprintf("%s=%s", k, v))
-	}
-	return strings.Join(res, seperator)
 }
 
 func convertRulesToString(rules []rbacv1.PolicyRule) string {

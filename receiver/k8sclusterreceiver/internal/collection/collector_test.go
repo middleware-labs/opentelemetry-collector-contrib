@@ -8,7 +8,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/receiver/receivertest"
+	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/open-telemetry/opentelemetry-collector-contrib/pkg/pdatatest/pmetrictest"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/receiver/k8sclusterreceiver/internal/gvk"
@@ -223,4 +226,52 @@ func TestCollectLoadBalancerServiceMetrics(t *testing.T) {
 	}
 
 	assert.True(t, foundLBIngressCount, "Expected k8s.service.load_balancer.ingress.count metric for LoadBalancer service")
+}
+
+// Each PersistentVolume and PersistentVolumeClaim is recorded once per collection.
+func TestCollectPersistentVolumeMetricsOnce(t *testing.T) {
+	ms := metadata.NewStore()
+	ms.Setup(gvk.PersistentVolume, metadata.ClusterWideInformerKey, &testutils.MockStore{
+		Cache: map[string]any{"pv1-uid": testutils.NewPersistentVolume("1")},
+	})
+	ms.Setup(gvk.PersistentVolumeClaim, metadata.ClusterWideInformerKey, &testutils.MockStore{
+		Cache: map[string]any{"pvc1-uid": testutils.NewPersistentVolumeClaim("1")},
+	})
+
+	// The metrics these kinds record are off by default.
+	mbc := metadata.NewDefaultMetricsBuilderConfig()
+	mbc.Metrics.K8sPersistentvolumeStatusPhase.Enabled = true
+	mbc.Metrics.K8sPersistentvolumeclaimStatusPhase.Enabled = true
+
+	dc := NewDataCollector(receivertest.NewNopSettings(metadata.Type), ms, mbc, nil, nil)
+	m := dc.CollectMetricData(time.Now())
+
+	require.Equal(t, 2, m.ResourceMetrics().Len(), "one resource for the PV and one for the PVC")
+}
+
+// Labels and annotations are joined in a fixed order, so the resource attributes do not change
+// between collections.
+func TestCollectRoleLabelsAndAnnotationsStable(t *testing.T) {
+	keyValues := map[string]string{"app": "web", "env": "prod", "team": "platform", "tier": "frontend", "zone": "a"}
+	ms := metadata.NewStore()
+	ms.Setup(gvk.Role, metadata.ClusterWideInformerKey, &testutils.MockStore{
+		Cache: map[string]any{"role1-uid": &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{
+			Name:        "role1",
+			Namespace:   "default",
+			UID:         "role1-uid",
+			Labels:      keyValues,
+			Annotations: keyValues,
+		}}},
+	})
+
+	dc := NewDataCollector(receivertest.NewNopSettings(metadata.Type), ms, metadata.NewDefaultMetricsBuilderConfig(), nil, nil)
+	first := dc.CollectMetricData(time.Now())
+	require.Equal(t, 1, first.ResourceMetrics().Len())
+	labels, _ := first.ResourceMetrics().At(0).Resource().Attributes().Get("k8s.role.labels")
+	assert.Equal(t, "app=web&env=prod&team=platform&tier=frontend&zone=a", labels.Str())
+
+	for range 20 {
+		next := dc.CollectMetricData(time.Now())
+		assert.NoError(t, pmetrictest.CompareMetrics(first, next, pmetrictest.IgnoreTimestamp()))
+	}
 }

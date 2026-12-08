@@ -1127,7 +1127,6 @@ type K8sPodEntity struct {
 	k8sJobName            string
 	k8sJobUID             string
 	k8sServiceaccountName string
-	k8sServiceName        string
 }
 
 // NewK8sPodEntity creates a new K8sPodEntity.
@@ -1188,11 +1187,6 @@ func (e *K8sPodEntity) SetK8sServiceaccountName(val string) {
 	e.k8sServiceaccountName = val
 }
 
-// SetK8sServiceName sets the k8s.service.name extra attribute on the resource.
-func (e *K8sPodEntity) SetK8sServiceName(val string) {
-	e.k8sServiceName = val
-}
-
 // copyToResource populates res with the entity's attributes according to cfg.
 // If all identity attributes are enabled, an entity ref is produced; otherwise
 // the enabled attributes are written directly as plain resource attributes.
@@ -1227,9 +1221,6 @@ func (e *K8sPodEntity) copyToResource(cfg ResourceAttributesConfig, res pcommon.
 		if cfg.K8sServiceaccountName.Enabled {
 			res.Attributes().PutStr("k8s.serviceaccount.name", e.k8sServiceaccountName)
 		}
-		if cfg.K8sServiceName.Enabled {
-			res.Attributes().PutStr("k8s.service.name", e.k8sServiceName)
-		}
 	} else {
 		if cfg.K8sPodUID.Enabled {
 			res.Attributes().PutStr("k8s.pod.uid", e.k8sPodUID)
@@ -1260,9 +1251,6 @@ func (e *K8sPodEntity) copyToResource(cfg ResourceAttributesConfig, res pcommon.
 		}
 		if cfg.K8sServiceaccountName.Enabled {
 			res.Attributes().PutStr("k8s.serviceaccount.name", e.k8sServiceaccountName)
-		}
-		if cfg.K8sServiceName.Enabled {
-			res.Attributes().PutStr("k8s.service.name", e.k8sServiceName)
 		}
 	}
 }

@@ -1,7 +1,6 @@
 package serviceaccount
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -25,10 +24,12 @@ const (
 // Transform transforms the service account to remove the fields.
 // IMPORTANT: Make sure to update this function before using new service account fields.
 func Transform(sa *corev1.ServiceAccount) *corev1.ServiceAccount {
-	newSA := &corev1.ServiceAccount{
-		ObjectMeta: metadata.TransformObjectMeta(sa.ObjectMeta),
+	return &corev1.ServiceAccount{
+		ObjectMeta:                   metadata.TransformObjectMetaWithAnnotations(sa.ObjectMeta),
+		Secrets:                      sa.Secrets,
+		ImagePullSecrets:             sa.ImagePullSecrets,
+		AutomountServiceAccountToken: sa.AutomountServiceAccountToken,
 	}
-	return newSA
 }
 
 func RecordMetrics(mb *imetadata.MetricsBuilder, sa *corev1.ServiceAccount, ts pcommon.Timestamp) {
@@ -44,22 +45,14 @@ func RecordMetrics(mb *imetadata.MetricsBuilder, sa *corev1.ServiceAccount, ts p
 	rb.SetK8sServiceaccountName(sa.GetName())
 	rb.SetK8sClusterName("unknown")
 	rb.SetK8sServiceaccountNamespace(sa.GetNamespace())
-	rb.SetK8sServiceaccountLabels(mapToString(sa.GetLabels(), "&"))
-	rb.SetK8sServiceaccountAnnotations(mapToString(sa.GetAnnotations(), "&"))
+	rb.SetK8sServiceaccountLabels(metadata.JoinKeyValues(sa.GetLabels(), "&"))
+	rb.SetK8sServiceaccountAnnotations(metadata.JoinKeyValues(sa.GetAnnotations(), "&"))
 	rb.SetK8sServiceaccountStartTime(sa.GetCreationTimestamp().String())
 	rb.SetK8sServiceaccountType("ServiceAccount")
 	rb.SetK8sServiceaccountSecrets(convertSecretsToString(sa.Secrets))
 	rb.SetK8sServiceaccountImagePullSecrets(sliceToString(sa.ImagePullSecrets, ","))
 	rb.SetK8sServiceaccountAutomountServiceaccountToken(automountFlag)
 	mb.EmitForResource(metadata.WithResource(rb.Emit()))
-}
-
-func mapToString(m map[string]string, seperator string) string {
-	var res []string
-	for k, v := range m {
-		res = append(res, fmt.Sprintf("%s=%s", k, v))
-	}
-	return strings.Join(res, seperator)
 }
 
 func sliceToString(s []corev1.LocalObjectReference, seperator string) string {
