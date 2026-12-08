@@ -588,3 +588,16 @@ func TestCreateDefaultConfigAPIRateLimit(t *testing.T) {
 	assert.Equal(t, k8sconfig.DefaultKubeAPIQPS, cfg.APIConfig.KubeAPIQPS)
 	assert.Equal(t, k8sconfig.DefaultKubeAPIBurst, cfg.APIConfig.KubeAPIBurst)
 }
+
+func TestCreateDefaultConfigMemoryOptions(t *testing.T) {
+	cfg := createDefaultConfig().(*Config)
+	assert.Equal(t, int64(500), cfg.PullPageSize)
+	assert.True(t, cfg.DropManagedFields)
+	assert.True(t, cfg.RedactLastAppliedConfiguration)
+}
+
+func TestValidateNegativePullPageSize(t *testing.T) {
+	cfg := createDefaultConfig().(*Config)
+	cfg.PullPageSize = -1
+	assert.EqualError(t, cfg.Validate(), "pull_page_size must not be negative")
+}

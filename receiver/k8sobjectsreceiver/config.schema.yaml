@@ -37,6 +37,8 @@ $defs:
         type: string
 type: object
 properties:
+  drop_managed_fields:
+    type: boolean
   error_mode:
     $ref: error_mode
   include_initial_state:
@@ -53,6 +55,10 @@ properties:
     items:
       x-pointer: true
       $ref: k_8_s_objects_config
+  pull_page_size:
+    type: integer
+  redact_last_applied_configuration:
+    type: boolean
   storage:
     x-pointer: true
     type: string

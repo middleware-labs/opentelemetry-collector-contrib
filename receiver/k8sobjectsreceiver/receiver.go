@@ -98,9 +98,13 @@ func getObserverFunc(kr *k8sobjectsreceiver) func(ctx context.Context, object *K
 				pullobserver.Config{
 					Config:   obsConf,
 					Interval: object.Interval,
+					PageSize: kr.config.PullPageSize,
 				},
 				kr.setting.Logger,
 				func(objects *unstructured.UnstructuredList) {
+					for i := range objects.Items {
+						kr.trimObject(&objects.Items[i])
+					}
 					logs := pullObjectsToLogData(objects, time.Now(), object, kr.setting.BuildInfo.Version)
 					obsCtx := kr.obsrecv.StartLogsOp(ctx)
 					logRecordCount := logs.LogRecordCount()
@@ -125,6 +129,9 @@ func getObserverFunc(kr *k8sobjectsreceiver) func(ctx context.Context, object *K
 				kr.setting.Logger,
 				kr.storageClient,
 				func(data *apiWatch.Event) {
+					if obj, ok := data.Object.(*unstructured.Unstructured); ok {
+						kr.trimObject(obj)
+					}
 					logs, err := watchObjectsToLogData(data, time.Now(), object, kr.setting.BuildInfo.Version)
 					if err != nil {
 						kr.setting.Logger.Error("error converting objects to log data", zap.Error(err))
@@ -400,4 +407,28 @@ func getStorageClient(ctx context.Context, host component.Host, storageID *compo
 	normalizedComponentType := strings.ReplaceAll(componentID.Type().String(), "_", "")
 	normalizedComponentID := component.MustNewIDWithName(normalizedComponentType, componentID.Name())
 	return storageExtension.GetClient(ctx, component.KindReceiver, normalizedComponentID, "")
+}
+
+const (
+	lastAppliedConfigAnnotation = "kubectl.kubernetes.io/last-applied-configuration"
+	redactedAnnotationValue     = "-"
+)
+
+// trimObject removes the parts of an object that are large and not useful
+// downstream, before it is converted to a log record.
+func (kr *k8sobjectsreceiver) trimObject(obj *unstructured.Unstructured) {
+	if kr.config.DropManagedFields {
+		unstructured.RemoveNestedField(obj.Object, "metadata", "managedFields")
+	}
+	if kr.config.RedactLastAppliedConfiguration {
+		annotations, found, err := unstructured.NestedFieldNoCopy(obj.Object, "metadata", "annotations")
+		if !found || err != nil {
+			return
+		}
+		if m, ok := annotations.(map[string]any); ok {
+			if _, ok := m[lastAppliedConfigAnnotation]; ok {
+				m[lastAppliedConfigAnnotation] = redactedAnnotationValue
+			}
+		}
+	}
 }

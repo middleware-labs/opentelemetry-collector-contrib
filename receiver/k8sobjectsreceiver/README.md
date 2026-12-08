@@ -60,6 +60,9 @@ the K8s API server. This can be one of `none` (for no auth), `serviceAccount`
   - `pull` mode will read all objects of this type use the list API at an interval.
   - `watch` mode will do setup a long connection using the watch API to just get updates.
 - `include_initial_state` (default = `false`): When set to `true` (watch-mode only) the receiver sends a one-time snapshot of the current objects before it starts processing watch events.
+- `pull_page_size` (default = `500`): Pull mode only. The number of objects requested per `List` call. Each page is sent down the pipeline before the next one is requested, so memory is bounded by the page size rather than by the number of objects in the cluster. Keep the `batch` processor's `send_batch_size` at or below this value, otherwise the batch collects several pages again. Set to `0` to list everything in one call.
+- `drop_managed_fields` (default = `true`): Removes `metadata.managedFields` (server-side apply bookkeeping) from every pulled object and watch event before it is converted to a log record.
+- `redact_last_applied_configuration` (default = `true`): Replaces the value of the `kubectl.kubernetes.io/last-applied-configuration` annotation with `-`. The annotation holds a full copy of the applied manifest, which duplicates the object and may contain secrets. The key is kept.
 - `label_selector`: select objects by label(s)
 - `field_selector`: select objects by field(s)
 - `objects[*].interval`: per-resource pull interval override. When set, takes precedence over the top-level `interval`. Only applies to `pull` mode objects.

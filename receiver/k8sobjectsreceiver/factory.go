@@ -34,7 +34,10 @@ func createDefaultConfig() component.Config {
 			KubeAPIQPS:   k8sconfig.DefaultKubeAPIQPS,
 			KubeAPIBurst: k8sconfig.DefaultKubeAPIBurst,
 		},
-		ErrorMode: PropagateError,
+		ErrorMode:                      PropagateError,
+		PullPageSize:                   defaultPullPageSize,
+		DropManagedFields:              true,
+		RedactLastAppliedConfiguration: true,
 	}
 }
 
