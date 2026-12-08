@@ -6,6 +6,8 @@ package jobs // import "github.com/open-telemetry/opentelemetry-collector-contri
 import (
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/open-telemetry/opentelemetry-collector-contrib/pkg/experimentalmetricmetadata"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/receiver/k8sclusterreceiver/internal/constants"
@@ -38,7 +40,7 @@ func RecordMetrics(mb *metadata.MetricsBuilder, j *batchv1.Job, ts pcommon.Times
 // Transform transforms the job to remove the fields that we don't use to reduce RAM utilization.
 // IMPORTANT: Make sure to update this function before using new job fields.
 func Transform(job *batchv1.Job) *batchv1.Job {
-	return &batchv1.Job{
+	transformed := &batchv1.Job{
 		ObjectMeta: metadata.TransformObjectMeta(job.ObjectMeta),
 		Spec: batchv1.JobSpec{
 			Completions:  job.Spec.Completions,
@@ -52,6 +54,31 @@ func Transform(job *batchv1.Job) *batchv1.Job {
 			CompletionTime: job.Status.CompletionTime,
 		},
 	}
+	// A failed Job has no CompletionTime; its Failed condition holds when it finished.
+	for _, condition := range job.Status.Conditions {
+		if condition.Type == batchv1.JobFailed && condition.Status == corev1.ConditionTrue {
+			transformed.Status.Conditions = []batchv1.JobCondition{{
+				Type:               condition.Type,
+				Status:             condition.Status,
+				LastTransitionTime: condition.LastTransitionTime,
+			}}
+			break
+		}
+	}
+	return transformed
+}
+
+// FinishedAt returns when the Job succeeded or failed, or nil while it has not finished.
+func FinishedAt(job *batchv1.Job) *metav1.Time {
+	if job.Status.CompletionTime != nil {
+		return job.Status.CompletionTime
+	}
+	for _, condition := range job.Status.Conditions {
+		if condition.Type == batchv1.JobFailed && condition.Status == corev1.ConditionTrue {
+			return &condition.LastTransitionTime
+		}
+	}
+	return nil
 }
 
 func GetMetadata(j *batchv1.Job) map[experimentalmetricmetadata.ResourceID]*metadata.KubernetesMetadata {

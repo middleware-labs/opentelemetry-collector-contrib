@@ -4,9 +4,6 @@
 package daemonset // import "github.com/open-telemetry/opentelemetry-collector-contrib/receiver/k8sclusterreceiver/internal/daemonset"
 
 import (
-	"fmt"
-	"strings"
-
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	appsv1 "k8s.io/api/apps/v1"
 
@@ -40,7 +37,7 @@ func RecordMetrics(mb *metadata.MetricsBuilder, ds *appsv1.DaemonSet, ts pcommon
 	e.SetK8sDaemonsetStartTime(ds.GetCreationTimestamp().String())
 	e.SetK8sClusterName("unknown")
 	if ds.Spec.Selector != nil && ds.Spec.Selector.MatchLabels != nil {
-		e.SetK8sDaemonsetSelectors(mapToString(ds.Spec.Selector.MatchLabels, "&"))
+		e.SetK8sDaemonsetSelectors(metadata.JoinKeyValues(ds.Spec.Selector.MatchLabels, "&"))
 	}
 	// Set update strategy if available
 	e.SetK8sDaemonsetStrategy(string(ds.Spec.UpdateStrategy.Type))
@@ -56,12 +53,4 @@ func GetMetadata(ds *appsv1.DaemonSet) map[experimentalmetricmetadata.ResourceID
 	return map[experimentalmetricmetadata.ResourceID]*metadata.KubernetesMetadata{
 		experimentalmetricmetadata.ResourceID(ds.UID): metadata.GetGenericMetadata(&ds.ObjectMeta, constants.K8sKindDaemonSet),
 	}
-}
-
-func mapToString(m map[string]string, seperator string) string {
-	var res []string
-	for k, v := range m {
-		res = append(res, fmt.Sprintf("%s=%s", k, v))
-	}
-	return strings.Join(res, seperator)
 }

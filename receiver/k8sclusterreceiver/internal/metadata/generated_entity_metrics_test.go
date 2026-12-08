@@ -1449,7 +1449,6 @@ func TestEntityBuilders(t *testing.T) {
 		e.SetK8sJobName("k8s.job.name-val")
 		e.SetK8sJobUID("k8s.job.uid-val")
 		e.SetK8sServiceaccountName("k8s.serviceaccount.name-val")
-		e.SetK8sServiceName("k8s.service.name-val")
 
 		eb := mb.ForK8sPod(e)
 		eb.RecordK8sPodPhaseDataPoint(ts, 1)
@@ -1504,11 +1503,6 @@ func TestEntityBuilders(t *testing.T) {
 		k8sServiceaccountNameAttrVal, ok := rm.Resource().Attributes().Get("k8s.serviceaccount.name")
 		require.True(t, ok)
 		assert.Equal(t, "k8s.serviceaccount.name-val", k8sServiceaccountNameAttrVal.Str())
-		_, ok = entityVal.DescriptiveAttributes().Get("k8s.service.name")
-		assert.False(t, ok)
-		k8sServiceNameAttrVal, ok := rm.Resource().Attributes().Get("k8s.service.name")
-		require.True(t, ok)
-		assert.Equal(t, "k8s.service.name-val", k8sServiceNameAttrVal.Str())
 
 		require.Equal(t, 1, rm.ScopeMetrics().Len())
 		ms := rm.ScopeMetrics().At(0).Metrics()
@@ -1553,7 +1547,6 @@ func TestEntityBuilders(t *testing.T) {
 		cfg.ResourceAttributes.K8sJobName.Enabled = false
 		cfg.ResourceAttributes.K8sJobUID.Enabled = false
 		cfg.ResourceAttributes.K8sServiceaccountName.Enabled = false
-		cfg.ResourceAttributes.K8sServiceName.Enabled = false
 		mb := NewMetricsBuilder(cfg, settings, WithStartTime(start))
 
 		e := NewK8sPodEntity("k8s.pod.uid-val")
@@ -1566,7 +1559,6 @@ func TestEntityBuilders(t *testing.T) {
 		e.SetK8sJobName("k8s.job.name-val")
 		e.SetK8sJobUID("k8s.job.uid-val")
 		e.SetK8sServiceaccountName("k8s.serviceaccount.name-val")
-		e.SetK8sServiceName("k8s.service.name-val")
 
 		eb := mb.ForK8sPod(e)
 		eb.RecordK8sPodPhaseDataPoint(ts, 1)
@@ -1600,8 +1592,6 @@ func TestEntityBuilders(t *testing.T) {
 		_, ok = entityVal.DescriptiveAttributes().Get("k8s.job.uid")
 		assert.False(t, ok)
 		_, ok = entityVal.DescriptiveAttributes().Get("k8s.serviceaccount.name")
-		assert.False(t, ok)
-		_, ok = entityVal.DescriptiveAttributes().Get("k8s.service.name")
 		assert.False(t, ok)
 	})
 

@@ -61,6 +61,17 @@ func TestLoadConfig(t *testing.T) {
 				MetricsBuilderConfig:       metadata.NewDefaultMetricsBuilderConfig(),
 			},
 		},
+		{
+			id: component.NewIDWithName(metadata.Type, "idle_objects"),
+			expected: func() *Config {
+				cfg := createDefaultConfig().(*Config)
+				cfg.DisabledKinds = []string{"ClusterRole", "clusterrolebinding"}
+				cfg.SkipIdleReplicaSets = true
+				cfg.FinishedJobRetention = time.Hour
+				cfg.FinishedPodRetention = 30 * time.Minute
+				return cfg
+			}(),
+		},
 	}
 
 	for _, tt := range tests {
@@ -98,4 +109,50 @@ func TestInvalidConfig(t *testing.T) {
 	err = confmap.Validate(cfg)
 	assert.Error(t, err)
 	assert.ErrorContains(t, err, expectedErr)
+}
+
+func TestIdleObjectSettingsDefaultOff(t *testing.T) {
+	cfg := createDefaultConfig().(*Config)
+
+	assert.Empty(t, cfg.DisabledKinds)
+	assert.False(t, cfg.SkipIdleReplicaSets)
+	assert.Zero(t, cfg.FinishedJobRetention)
+	assert.Zero(t, cfg.FinishedPodRetention)
+}
+
+func TestInvalidIdleObjectSettings(t *testing.T) {
+	tests := []struct {
+		name    string
+		modify  func(cfg *Config)
+		wantErr string
+	}{
+		{
+			name:    "required kind",
+			modify:  func(cfg *Config) { cfg.DisabledKinds = []string{"pod"} },
+			wantErr: `disabled_kinds: "pod" cannot be disabled`,
+		},
+		{
+			name:    "unknown kind",
+			modify:  func(cfg *Config) { cfg.DisabledKinds = []string{"Secret"} },
+			wantErr: `disabled_kinds: "Secret" is not a supported kind`,
+		},
+		{
+			name:    "negative job retention",
+			modify:  func(cfg *Config) { cfg.FinishedJobRetention = -time.Minute },
+			wantErr: "finished_job_retention must not be negative",
+		},
+		{
+			name:    "negative pod retention",
+			modify:  func(cfg *Config) { cfg.FinishedPodRetention = -time.Minute },
+			wantErr: "finished_pod_retention must not be negative",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := createDefaultConfig().(*Config)
+			tt.modify(cfg)
+
+			assert.ErrorContains(t, cfg.Validate(), tt.wantErr)
+		})
+	}
 }

@@ -25,6 +25,7 @@ const (
 	defaultPullInterval    time.Duration     = time.Hour
 	defaultMode            k8sinventory.Mode = k8sinventory.PullMode
 	defaultResourceVersion                   = "1"
+	defaultPullPageSize    int64             = 500
 )
 
 var modeMap = map[k8sinventory.Mode]bool{
@@ -65,6 +66,20 @@ type Config struct {
 	ErrorMode           ErrorMode           `mapstructure:"error_mode"`
 	IncludeInitialState bool                `mapstructure:"include_initial_state"`
 
+	// PullPageSize is the number of objects requested per List call in pull
+	// mode. Each page is sent down the pipeline before the next one is
+	// requested, which bounds memory by the page size instead of the cluster
+	// size. 0 lists everything in one call.
+	PullPageSize int64 `mapstructure:"pull_page_size"`
+	// DropManagedFields removes metadata.managedFields (server-side apply
+	// bookkeeping, typically about 30% of an object) before an object is
+	// converted to a log record.
+	DropManagedFields bool `mapstructure:"drop_managed_fields"`
+	// RedactLastAppliedConfiguration replaces the value of the
+	// kubectl.kubernetes.io/last-applied-configuration annotation, a full copy
+	// of the applied manifest that may hold secrets, with "-". The key is kept.
+	RedactLastAppliedConfiguration bool `mapstructure:"redact_last_applied_configuration"`
+
 	K8sLeaderElector *component.ID `mapstructure:"k8s_leader_elector"`
 
 	// For mocking purposes only.
@@ -85,6 +100,10 @@ func (c *Config) Validate() error {
 
 	if c.Interval < 0 {
 		return errors.New("interval must not be negative")
+	}
+
+	if c.PullPageSize < 0 {
+		return errors.New("pull_page_size must not be negative")
 	}
 
 	for _, object := range c.Objects {

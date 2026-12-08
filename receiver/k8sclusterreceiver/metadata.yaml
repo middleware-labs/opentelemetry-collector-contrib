@@ -187,7 +187,6 @@ entities:
       - ref: k8s.job.name
       - ref: k8s.job.uid
       - ref: k8s.serviceaccount.name
-      - ref: k8s.service.name
   - type: k8s.container
     brief: A Kubernetes container
     stability: development

@@ -82,6 +82,10 @@ When enabled, this setting produces the following node-level metrics (one per se
 - `resource_attributes`: Allows to enable/disable resource attributes.
 - `namespace` (deprecated, use `namespaces` instead): Allows to observe resources for a particular namespace only. If this option is set to a non-empty string, `Nodes`, `Namespaces` and `ClusterResourceQuotas` will not be observed.
 - `namespaces`: Allows to observe resources for a list of given namespaces. If this option is set, `Nodes`, `Namespaces` and `ClusterResourceQuotas` will not be observed, as those are cluster-scoped resources.
+- `disabled_kinds` (default = `[]`): Kinds that are neither watched nor reported, for example `[ClusterRole, ClusterRoleBinding, Role, RoleBinding]` (case-insensitive). Use it for kinds the collector is not allowed to list: such a watch never completes its initial sync, and the receiver reports a fatal error after 10 minutes. `Pod`, `Node` and `Namespace` cannot be disabled. Middleware fork.
+- `skip_idle_replicasets` (default = `false`): Stop reporting a ReplicaSet while it has 0 desired and 0 current replicas, such as the old revisions a Deployment keeps after each rollout. It is reported again when scaled up. Middleware fork.
+- `finished_job_retention` (default = `0`, off): Stop reporting a Job this long after it succeeded or failed, for example `1h`. Running Jobs are always reported. Middleware fork.
+- `finished_pod_retention` (default = `0`, off): Stop reporting a pod and its containers this long after the pod succeeded or failed (Completed, Failed or Evicted pods), for example `1h`. The finish time is the latest container termination time, or the pod creation time when no container ran. Middleware fork.
 
 Example:
 

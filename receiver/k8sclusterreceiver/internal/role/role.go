@@ -1,7 +1,6 @@
 package role
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
@@ -24,10 +23,10 @@ const (
 // Transform transforms the role to remove the fields.
 // IMPORTANT: Make sure to update this function before using new role fields.
 func Transform(r *rbacv1.Role) *rbacv1.Role {
-	newR := &rbacv1.Role{
-		ObjectMeta: metadata.TransformObjectMeta(r.ObjectMeta),
+	return &rbacv1.Role{
+		ObjectMeta: metadata.TransformObjectMetaWithAnnotations(r.ObjectMeta),
+		Rules:      r.Rules,
 	}
-	return newR
 }
 
 func RecordMetrics(mb *imetadata.MetricsBuilder, r *rbacv1.Role, ts pcommon.Timestamp) {
@@ -38,20 +37,12 @@ func RecordMetrics(mb *imetadata.MetricsBuilder, r *rbacv1.Role, ts pcommon.Time
 	rb.SetK8sRoleName(r.GetName())
 	rb.SetK8sClusterName("unknown")
 	rb.SetK8sRoleNamespace(r.GetNamespace())
-	rb.SetK8sRoleLabels(mapToString(r.GetLabels(), "&"))
-	rb.SetK8sRoleAnnotations(mapToString(r.GetAnnotations(), "&"))
+	rb.SetK8sRoleLabels(metadata.JoinKeyValues(r.GetLabels(), "&"))
+	rb.SetK8sRoleAnnotations(metadata.JoinKeyValues(r.GetAnnotations(), "&"))
 	rb.SetK8sRoleStartTime(r.GetCreationTimestamp().String())
 	rb.SetK8sRoleType("Role")
 	rb.SetK8sRoleRules(convertRulesToString(r.Rules))
 	mb.EmitForResource(metadata.WithResource(rb.Emit()))
-}
-
-func mapToString(m map[string]string, seperator string) string {
-	var res []string
-	for k, v := range m {
-		res = append(res, fmt.Sprintf("%s=%s", k, v))
-	}
-	return strings.Join(res, seperator)
 }
 
 func convertRulesToString(rules []rbacv1.PolicyRule) string {

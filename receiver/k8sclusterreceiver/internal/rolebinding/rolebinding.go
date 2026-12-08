@@ -24,10 +24,11 @@ const (
 // Transform transforms the rolebinding to remove the fields.
 // IMPORTANT: Make sure to update this function before using new rolebinding fields.
 func Transform(rb *rbacv1.RoleBinding) *rbacv1.RoleBinding {
-	newRB := &rbacv1.RoleBinding{
-		ObjectMeta: metadata.TransformObjectMeta(rb.ObjectMeta),
+	return &rbacv1.RoleBinding{
+		ObjectMeta: metadata.TransformObjectMetaWithAnnotations(rb.ObjectMeta),
+		Subjects:   rb.Subjects,
+		RoleRef:    rb.RoleRef,
 	}
-	return newRB
 }
 
 func RecordMetrics(mb *imetadata.MetricsBuilder, rbind *rbacv1.RoleBinding, ts pcommon.Timestamp) {
@@ -38,8 +39,8 @@ func RecordMetrics(mb *imetadata.MetricsBuilder, rbind *rbacv1.RoleBinding, ts p
 	rb.SetK8sRolebindingName(rbind.GetName())
 	rb.SetK8sClusterName("unknown")
 	rb.SetK8sRolebindingNamespace(rbind.GetNamespace())
-	rb.SetK8sRolebindingLabels(mapToString(rbind.GetLabels(), "&"))
-	rb.SetK8sRolebindingAnnotations(mapToString(rbind.GetAnnotations(), "&"))
+	rb.SetK8sRolebindingLabels(metadata.JoinKeyValues(rbind.GetLabels(), "&"))
+	rb.SetK8sRolebindingAnnotations(metadata.JoinKeyValues(rbind.GetAnnotations(), "&"))
 	rb.SetK8sRolebindingStartTime(rbind.GetCreationTimestamp().String())
 	rb.SetK8sRolebindingType("RoleBinding")
 	rb.SetK8sRolebindingSubjects(convertSubjectsToString(rbind.Subjects))
@@ -48,14 +49,6 @@ func RecordMetrics(mb *imetadata.MetricsBuilder, rbind *rbacv1.RoleBinding, ts p
 		rbind.RoleRef.Kind,
 		rbind.RoleRef.Name))
 	mb.EmitForResource(metadata.WithResource(rb.Emit()))
-}
-
-func mapToString(m map[string]string, seperator string) string {
-	var res []string
-	for k, v := range m {
-		res = append(res, fmt.Sprintf("%s=%s", k, v))
-	}
-	return strings.Join(res, seperator)
 }
 
 func convertSubjectsToString(subjects []rbacv1.Subject) string {
