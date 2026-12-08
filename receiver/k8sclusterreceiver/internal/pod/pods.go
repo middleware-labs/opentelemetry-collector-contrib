@@ -14,7 +14,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/cache"
@@ -336,11 +335,11 @@ func findOwnerWithKind(ors []v1.OwnerReference, kind string) *v1.OwnerReference 
 // time. A finished pod whose containers never ran, such as one the kubelet rejected at
 // admission, has no termination time, so its creation time is used. It returns nil for a pod
 // that has not finished.
-func FinishedAt(pod *corev1.Pod) *metav1.Time {
+func FinishedAt(pod *corev1.Pod) *v1.Time {
 	if pod.Status.Phase != corev1.PodSucceeded && pod.Status.Phase != corev1.PodFailed {
 		return nil
 	}
-	var latest *metav1.Time
+	var latest *v1.Time
 	for i := range pod.Status.ContainerStatuses {
 		terminated := pod.Status.ContainerStatuses[i].State.Terminated
 		if terminated != nil && (latest == nil || terminated.FinishedAt.After(latest.Time)) {
