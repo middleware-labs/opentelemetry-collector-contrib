@@ -1115,3 +1115,20 @@ func TestIndexIoWaitsQueryColumnOrder(t *testing.T) {
 			prefix, del, fetch, insert, update)
 	}
 }
+
+// TestExplainQueryQuotesSchema checks that a schema name containing a backtick
+// is sent to USE as a MySQL quoted identifier, not as a Go-quoted string.
+func TestExplainQueryQuotesSchema(t *testing.T) {
+	db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
+	require.NoError(t, err)
+	defer db.Close()
+
+	mock.ExpectExec("/* otel-collector-ignore */ USE `a``b`;").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery("EXPLAIN FORMAT=json SELECT 1").
+		WillReturnRows(sqlmock.NewRows([]string{"EXPLAIN"}).AddRow(`{"query_block":{}}`))
+
+	c := &mySQLClient{client: db}
+	plan := c.explainQuery("SELECT ?", "SELECT 1", "a`b", "digest1", zap.NewNop())
+	assert.JSONEq(t, `{"query_block":{}}`, plan)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
