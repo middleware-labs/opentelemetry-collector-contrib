@@ -57,8 +57,14 @@ func (b *Builder) emitMemoryUsage(pool *metricPool, resolver *tagResolver, store
 	}
 }
 
-// collectMemorySamples reads the profile's memory symbols, keeping the first
-// reading of each name, with the profile's own scale_factor applied.
+// collectMemorySamples reads the profile's memory symbols, with the profile's
+// own scale_factor applied. When several metrics define the same name, the
+// last one that has a value wins, as in the Datadog agent (report_metrics.go
+// overwrites scalarSamples and columnSamples per metric). The merged profile
+// lists its own metrics first and the extended profiles' after, so a vendor
+// profile's table loses to a generic one that defines the same symbol, which
+// is what Datadog reports (on a Nexus, ciscoMemoryPoolTable, not
+// cempMemPoolTable).
 func collectMemorySamples(resolver *tagResolver, store *snmp.ValueStore,
 	def *profiledefinition.ProfileDefinition, profileStatic map[string]string,
 ) memSamples {
@@ -71,7 +77,7 @@ func collectMemorySamples(resolver *tagResolver, store *snmp.ValueStore,
 
 		if !m.IsColumn() {
 			name := m.Symbol.Name
-			if !isMemorySymbol(name) || hasKey(out.scalar, name) {
+			if !isMemorySymbol(name) {
 				continue
 			}
 			value, err := store.Scalar(m.Symbol.OID)
@@ -89,7 +95,7 @@ func collectMemorySamples(resolver *tagResolver, store *snmp.ValueStore,
 
 		for j := range m.Symbols {
 			sym := &m.Symbols[j]
-			if !isMemorySymbol(sym.Name) || sym.OID == "" || hasKey(out.column, sym.Name) {
+			if !isMemorySymbol(sym.Name) || sym.OID == "" {
 				continue
 			}
 			rows, err := store.Column(sym.OID)
@@ -212,9 +218,4 @@ func isMemorySymbol(name string) bool {
 		return true
 	}
 	return false
-}
-
-func hasKey[V any](m map[string]V, key string) bool {
-	_, ok := m[key]
-	return ok
 }

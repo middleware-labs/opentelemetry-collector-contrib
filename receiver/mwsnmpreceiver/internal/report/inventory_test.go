@@ -93,6 +93,9 @@ func TestBuildInventory(t *testing.T) {
 	if got := inv.DeviceAttributes["name"]; got != "core-sw-1" {
 		t.Errorf("device name = %v, want core-sw-1", got)
 	}
+	if got := inv.DeviceAttributes["device_type"]; got != "other" {
+		t.Errorf("device_type = %v, want other (generic-device has no type)", got)
+	}
 	if got := inv.DeviceAttributes["ip_address"]; got != "10.0.0.1" {
 		t.Errorf("device ip_address = %v", got)
 	}

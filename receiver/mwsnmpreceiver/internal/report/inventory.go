@@ -236,12 +236,11 @@ func (b *Builder) BuildInventory(dev DeviceInfo, compiled *profile.Compiled, sto
 		Resource:         res.Attributes(),
 		DeviceAttributes: BaseDeviceAttributes(dev),
 	}
+	inv.DeviceAttributes["device_type"] = deviceTypeOther
 	for field, value := range b.deviceMetadata(compiled, store) {
 		switch field {
 		case "type":
-			// Datadog reports the profile's device type as device_type,
-			// lowercased (router, switch, firewall, ...).
-			inv.DeviceAttributes["device_type"] = strings.ToLower(value)
+			inv.DeviceAttributes["device_type"] = deviceType(value)
 		default:
 			inv.DeviceAttributes[field] = value
 		}
@@ -266,6 +265,27 @@ func (b *Builder) BuildInventory(dev DeviceInfo, compiled *profile.Compiled, sto
 		inv.VPNTunnels = buildVPNTunnels(dev.ID, store)
 	}
 	return inv
+}
+
+// deviceTypeOther is the device type of a device whose profile has no type, or one Datadog doesn't support
+const deviceTypeOther = "other"
+
+// supportedDeviceTypes are the device types Datadog accepts (datadog-agent
+// pkg/collector/corechecks/snmp/internal/report/report_device_metadata.go).
+var supportedDeviceTypes = map[string]bool{
+	"access_point": true, "firewall": true, "load_balancer": true, "pdu": true, "printer": true, "router": true,
+	"sd-wan": true, "sensor": true, "server": true, "storage": true, "switch": true, "ups": true, "wlc": true,
+}
+
+// deviceType is the profile's device type lowercased, or "other" when it is empty or not supported, as
+// Datadog's getDeviceType does. Only polled devices get it: an unreachable device's record has no
+// device_type, so the stored type is kept.
+func deviceType(profileType string) string {
+	lowered := strings.ToLower(strings.TrimSpace(profileType))
+	if supportedDeviceTypes[lowered] {
+		return lowered
+	}
+	return deviceTypeOther
 }
 
 // BaseDeviceAttributes are the device attributes known without polling: what
