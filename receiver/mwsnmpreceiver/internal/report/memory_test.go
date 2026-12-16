@@ -84,3 +84,23 @@ func TestMemoryUsageNotDerivedWhenReported(t *testing.T) {
 		t.Fatalf("got %d points, want only the reported one", len(got))
 	}
 }
+
+// When two tables define memory.used and memory.free, the last one wins, as in
+// the Datadog agent. The Nexus profile's own cempMemPoolTable comes before the
+// generic ciscoMemoryPoolTable it extends, so the generic pools are reported:
+// on the lab Nexus, Datadog shows mem:1 and mem:2 from ciscoMemoryPoolTable.
+func TestMemoryUsageLastTableWins(t *testing.T) {
+	const (
+		cempUsed = "1.3.6.1.4.1.9.9.221.1.1.1.1.18"
+		cempFree = "1.3.6.1.4.1.9.9.221.1.1.1.1.20"
+	)
+	d := snmptest.New()
+	d.SetGauge(cempUsed+".22.1", 900)
+	d.SetGauge(cempFree+".22.1", 100)
+	d.SetGauge(ciscoMemPoolUsed+".1", 300)
+	d.SetGauge(ciscoMemPoolFree+".1", 700)
+	d.SetGauge(ciscoMemPoolUsed+".2", 50)
+	d.SetGauge(ciscoMemPoolFree+".2", 50)
+	assertValues(t, memoryValues(t, naming.SchemeDatadogCompat, "cisco-nexus", d, "snmp.memory.usage"),
+		[]float64{30, 50})
+}

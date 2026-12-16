@@ -56,6 +56,7 @@ func Compile(def *profiledefinition.ProfileDefinition) (*Compiled, error) {
 // CompileWith prepares a resolved profile definition for collection, including
 // the inventory columns the options ask for.
 func CompileWith(def *profiledefinition.ProfileDefinition, opts CompileOptions) (*Compiled, error) {
+	def = withDefaultMetrics(def, opts.VPN)
 	c := &Compiled{
 		Name:       def.Name,
 		Definition: def,
