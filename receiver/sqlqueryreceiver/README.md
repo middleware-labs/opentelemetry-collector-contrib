@@ -165,6 +165,9 @@ receivers:
 
 ### Azure Database for PostgreSQL with managed identity
 
+> Middleware fork: `azure_auth` is a credential provider from upstream v0.165.0. This fork has it at
+> v0.163.0, so a receiver with `db_auth: azure_auth` fails to start.
+
 `azure_auth` can provide the short-lived Entra access token through `db_auth`.
 Configure the PostgreSQL resource scope explicitly; Azure Database for
 PostgreSQL uses `https://ossrdbms-aad.database.windows.net/.default` rather than

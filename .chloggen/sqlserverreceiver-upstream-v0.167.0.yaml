@@ -10,7 +10,7 @@ component: receiver/sql_server
 note: "Update the receiver to upstream v0.167.0, built on the fork's v0.163.0 dependencies."
 
 # Mandatory: One or more tracking issues related to the change. You can use the PR number here if no issue exists.
-issues: [157]
+issues: [159]
 
 # (Optional) One or more lines of additional information to render under the primary note.
 # These lines will be padded with 2 spaces and then inserted directly into the document.
@@ -20,6 +20,9 @@ subtext: |
   `sqlserver.lock.wait.count` and `sqlserver.memory.usage` gain the workload group and resource pool attributes.
   Adds the `databases` and `exclude_databases` options, `db_auth`, the `db.server.procedure_definition` event,
   and eight metrics. Fixes duplicate query samples for MARS sessions.
+  The `tempdb.state` values of `sqlserver.database.tempdb.space` change: `used` is replaced by `user_objects`,
+  `internal_objects`, `version_store` and `mixed_extents`.
+  `azure_auth` does not work as a `db_auth` provider here, because the fork has that extension at v0.163.0.
 
 # If your change doesn't affect end users or the exported elements of any package,
 # you should instead start your pull request title with [chore] or use the "Skip Changelog" label.

@@ -10,15 +10,16 @@ component: receiver/mysql
 note: "Update the receiver to upstream v0.167.0, built on the fork's v0.163.0 dependencies."
 
 # Mandatory: One or more tracking issues related to the change. You can use the PR number here if no issue exists.
-issues: [157]
+issues: [159]
 
 # (Optional) One or more lines of additional information to render under the primary note.
 # These lines will be padded with 2 spaces and then inserted directly into the document.
 # Use pipe (|) for multiline entries.
 subtext: |
   Middleware fork. Adds the `mysql.table.auto_increment.{limit,usage,utilization}` metrics (disabled by default),
-  blocking-session details, wait event type and name, and client name on query samples. Fixes query samples on
-  MySQL 8.0.11-8.0.13, and skips top-query rows with an empty digest.
+  blocking-session details, wait event type and name, and client name on query samples. Skips top-query rows with
+  an empty digest text.
+  Idle sessions that block others are now sampled with `mysql.session.status: idle_blocker`.
   Keeps the v0.163.0 quoting of the schema in the explain `USE` statement: upstream v0.167.0 sends a Go-quoted
   string for a schema name that contains a backtick, which fails the explain for that schema.
 

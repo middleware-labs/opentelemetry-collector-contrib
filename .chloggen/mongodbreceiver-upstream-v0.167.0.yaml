@@ -10,7 +10,7 @@ component: receiver/mongodb
 note: "Update the receiver to upstream v0.167.0, built on the fork's v0.163.0 dependencies."
 
 # Mandatory: One or more tracking issues related to the change. You can use the PR number here if no issue exists.
-issues: [157]
+issues: [159]
 
 # (Optional) One or more lines of additional information to render under the primary note.
 # These lines will be padded with 2 spaces and then inserted directly into the document.
@@ -18,7 +18,7 @@ issues: [157]
 subtext: |
   Middleware fork. `mongodb.operation.latency.time` changes from a gauge to a monotonic cumulative sum.
   Adds the `mongodb.operation.latency.count` and `mongodb.query_executor.collection_scan.non_tailable.count` metrics,
-  replica set member discovery for query samples with `mongodb+srv`, and trace context from query comments.
+  replica set member discovery for query samples with `mongodb+srv`, and trace context from query comments. Hidden members are no longer discovered.
   Fixes `mongodb.flushes.rate` on MongoDB 7.0 and earlier.
   Removes `slow_query.go` and its fixtures, which nothing in this receiver used; `mwmongodbreceiver` keeps its own copy.
 

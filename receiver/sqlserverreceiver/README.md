@@ -139,6 +139,9 @@ exclusive; `username` may still be supplied as provider input. The `azure_auth`
 extension implements this provider interface. Its `scopes` setting controls
 the token audience; when unset, Azure Public SQL is used by default.
 
+> Middleware fork: `azure_auth` is a credential provider from upstream v0.165.0. This fork has it at
+> v0.163.0, so a receiver with `db_auth: azure_auth` fails to start.
+
 For finer control over the direct connection use the `datasource`, a.k.a. the "connection string", instead.
 Note: it can't be used in conjunction with the `username`, `password`, `server` and `port` options.
 

@@ -10,14 +10,15 @@ component: receiver/sql_query
 note: "Update the receiver to upstream v0.167.0, built on the fork's v0.163.0 dependencies."
 
 # Mandatory: One or more tracking issues related to the change. You can use the PR number here if no issue exists.
-issues: [157]
+issues: [159]
 
 # (Optional) One or more lines of additional information to render under the primary note.
 # These lines will be padded with 2 spaces and then inserted directly into the document.
 # Use pipe (|) for multiline entries.
 subtext: |
   Middleware fork. The default collection interval changes from 10s to 60s; set `collection_interval` to keep 10s.
-  Adds Microsoft Entra authentication. Keeps the previous tracking value when the tracking column is missing or NULL.
+  Adds the `db_auth` option. `azure_auth` does not work as its provider here, because the fork has that extension at
+  v0.163.0. Keeps the previous tracking value when the tracking column is missing or NULL.
   The `datasource` option is redacted when the configuration is printed.
 
 # If your change doesn't affect end users or the exported elements of any package,
