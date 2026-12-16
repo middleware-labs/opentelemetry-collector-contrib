@@ -6,6 +6,7 @@
 package report
 
 import (
+	"bytes"
 	"encoding/hex"
 	"fmt"
 	"net"
@@ -24,7 +25,7 @@ import (
 // Datadog agent applies them: raw formatting first, then extraction, then
 // pattern rewriting.
 func stringValue(compiled *profile.Compiled, sym profiledefinition.SymbolConfig, value snmp.ResultValue) (string, error) {
-	text := value.String()
+	text := agentText(value)
 
 	if sym.Format != "" {
 		formatted, err := applyFormat(sym.Format, value)
@@ -63,6 +64,35 @@ func stringValue(compiled *profile.Compiled, sym profiledefinition.SymbolConfig,
 	}
 
 	return sanitizeText(text), nil
+}
+
+// agentText renders a value as the Datadog agent does
+// (gosnmplib.StandardTypeToString): an octet string that is not printable
+// ASCII becomes 0x-prefixed hex, as pysnmp prints it (a 4-byte IP address
+// c6336422 is the tag value 0xc6336422); a printable one loses its trailing
+// NULs; one of only NULs is hex too. Tab, CR, LF and NUL count as printable.
+func agentText(value snmp.ResultValue) string {
+	raw, ok := value.Bytes()
+	if !ok {
+		return value.String()
+	}
+	if !printableASCII(raw) {
+		return fmt.Sprintf("%#x", raw)
+	}
+	trimmed := bytes.TrimRight(raw, "\x00")
+	if len(trimmed) == 0 {
+		return fmt.Sprintf("%#x", raw)
+	}
+	return string(trimmed)
+}
+
+func printableASCII(raw []byte) bool {
+	for _, c := range raw {
+		if (c < 32 || c > 126) && c != '\r' && c != '\n' && c != '\t' && c != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // sanitizeText makes a value safe to put in an OTLP string field.

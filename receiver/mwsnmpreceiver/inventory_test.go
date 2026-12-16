@@ -545,3 +545,68 @@ func TestTagValidation(t *testing.T) {
 		t.Errorf("valid tags rejected: %v", err)
 	}
 }
+
+// Every poll sends snmp.device.reachable and snmp.device.unreachable, as the
+// Datadog agent does: 1/0 while the device answers, 0/1 once it stops, under
+// the resource of its last good poll so a "device down" monitor keeps its tags.
+func TestReachabilityMetrics(t *testing.T) {
+	f := newFleet("public", "10.0.0.1")
+	cfg := subnetTestConfig("10.0.0.0/30", "public")
+	cfg.Discovery.AllowedFailures = 50
+	r, _ := startInventoryReceiver(t, cfg, f)
+	sink := r.metricsConsumer.(*consumertest.MetricsSink)
+
+	type point struct {
+		reachable, unreachable float64
+		resource               map[string]any
+	}
+	last := func() (point, bool) {
+		var p point
+		found := false
+		for _, md := range sink.AllMetrics() {
+			for i := 0; i < md.ResourceMetrics().Len(); i++ {
+				rm := md.ResourceMetrics().At(i)
+				ms := rm.ScopeMetrics().At(0).Metrics()
+				var up, down *float64
+				for j := 0; j < ms.Len(); j++ {
+					name := ms.At(j).Name()
+					if name != report.MetricDeviceReachable && name != report.MetricDeviceUnreachable {
+						continue
+					}
+					v := ms.At(j).Gauge().DataPoints().At(0).DoubleValue()
+					if name == report.MetricDeviceReachable {
+						up = &v
+					} else {
+						down = &v
+					}
+				}
+				if up != nil && down != nil {
+					p = point{*up, *down, rm.Resource().Attributes().AsRaw()}
+					found = true
+				}
+			}
+		}
+		return p, found
+	}
+
+	var good point
+	waitFor(t, 5*time.Second, "reachable gauges", func() bool {
+		p, ok := last()
+		good = p
+		return ok && p.reachable == 1 && p.unreachable == 0
+	})
+
+	f.kill("10.0.0.1")
+	waitFor(t, 5*time.Second, "unreachable gauges", func() bool {
+		p, ok := last()
+		if !ok || p.reachable != 0 || p.unreachable != 1 {
+			return false
+		}
+		for k, v := range good.resource {
+			if p.resource[k] != v {
+				t.Errorf("failed poll resource %s = %v, want %v from the last good poll", k, p.resource[k], v)
+			}
+		}
+		return true
+	})
+}

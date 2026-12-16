@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/collector/consumer"
 	"go.opentelemetry.io/collector/extension/xextension/storage"
 	"go.opentelemetry.io/collector/pdata/pcommon"
+	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.opentelemetry.io/collector/receiver"
 	"go.opentelemetry.io/otel/metric"
 	"go.uber.org/zap"
@@ -81,6 +82,10 @@ type deviceState struct {
 	// failed poll can still send a complete device record. nil until then.
 	lastDeviceAttrs map[string]any
 	lastResource    pcommon.Map
+	// lastMetricResource is the metrics resource of the last successful poll,
+	// for the reachability gauges of a failed poll (the Datadog agent likewise
+	// tags them with the tags it saved from its last good check).
+	lastMetricResource pcommon.Map
 }
 
 // telemetry holds the receiver's own instruments, mirroring the Datadog agent's
@@ -583,6 +588,11 @@ func (r *snmpReceiver) pollDevice(ctx context.Context, device discovery.Device) 
 		r.logger.Debug("build reported problems",
 			zap.String("device", device.Address), zap.Error(buildErr))
 	}
+	if metrics.ResourceMetrics().Len() > 0 {
+		state.lastMetricResource = pcommon.NewMap()
+		metrics.ResourceMetrics().At(0).Resource().Attributes().CopyTo(state.lastMetricResource)
+	}
+	report.AppendReachability(metrics, state.lastMetricResource, true, now)
 
 	var metricsErr error
 	if r.metricsConsumer != nil && metrics.DataPointCount() > 0 {
@@ -629,8 +639,29 @@ func (r *snmpReceiver) failPoll(ctx context.Context, device discovery.Device, ca
 		return
 	}
 	r.logger.Debug("poll failed", zap.String("device", device.Address), zap.Error(cause))
+	r.reportReachability(ctx, device, status == report.DeviceStatusReachable)
 	if r.inventoryEnabled() {
 		r.reportFailure(ctx, device, diag, status)
+	}
+}
+
+// reportReachability sends the reachability gauges of a failed poll, under the
+// device's resource from its last successful poll, or its identity alone when
+// it never answered.
+func (r *snmpReceiver) reportReachability(ctx context.Context, device discovery.Device, reachable bool) {
+	if r.metricsConsumer == nil {
+		return
+	}
+	state := r.stateFor(device)
+	resource := state.lastMetricResource
+	if resource == (pcommon.Map{}) {
+		resource = minimalResource(r.deviceInfo(device, state.profileName))
+	}
+	md := pmetric.NewMetrics()
+	report.AppendReachability(md, resource, reachable, time.Now())
+	if err := r.metricsConsumer.ConsumeMetrics(ctx, md); err != nil {
+		r.logger.Debug("pipeline rejected reachability metrics",
+			zap.String("device", device.Address), zap.Error(err))
 	}
 }
 
