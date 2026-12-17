@@ -97,7 +97,7 @@ func TestInventoryFlow(t *testing.T) {
 	f := newFleet("public", "10.0.0.1")
 	cfg := subnetTestConfig("10.0.0.0/30", "public")
 	cfg.Discovery.AllowedFailures = 3
-	_, sink := startInventoryReceiver(t, cfg, f)
+	r, sink := startInventoryReceiver(t, cfg, f)
 
 	isDevice := func(status int64) func(entityEvent) bool {
 		return func(ev entityEvent) bool {
@@ -151,8 +151,8 @@ func TestInventoryFlow(t *testing.T) {
 		t.Errorf("interface records sent %d times, want 2 (no resend while unchanged)", n)
 	}
 
-	// The device stops answering: status 2 with a diagnosis, then a delete once
-	// the failure budget is spent.
+	// The device stops answering: status 2 with a diagnosis, and no delete when
+	// the rescans drop it; the backend ages it out once its records stop.
 	f.kill("10.0.0.1")
 	waitFor(t, 5*time.Second, "unreachable device record", func() bool {
 		return countEvents(entityEvents(sink), isDevice(report.DeviceStatusUnreachable)) >= 1
@@ -169,11 +169,14 @@ func TestInventoryFlow(t *testing.T) {
 			t.Errorf("failed-poll record lost the device name: %v", ev.attrs)
 		}
 	}
-	waitFor(t, 5*time.Second, "entity_delete", func() bool {
-		return countEvents(entityEvents(sink), func(ev entityEvent) bool {
-			return ev.eventType == "entity_delete" && ev.entityType == report.EntityDevice
-		}) == 1
+	waitFor(t, 5*time.Second, "the dead device to be dropped by rescans", func() bool {
+		return r.devices.Len() == 0
 	})
+	if n := countEvents(entityEvents(sink), func(ev entityEvent) bool {
+		return ev.eventType != "entity_state"
+	}); n != 0 {
+		t.Errorf("sent %d non-state events, want none: a dropped device is not deleted by the agent", n)
+	}
 }
 
 func TestInventoryTracker(t *testing.T) {

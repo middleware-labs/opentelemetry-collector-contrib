@@ -259,14 +259,12 @@ func TestReceiverDetectsProfileForStaticDeviceWithoutPin(t *testing.T) {
 }
 
 // TestReceiverDropsDeadDeviceAfterFailures covers the lifecycle: a device that
-// stops answering is dropped once its failure budget is spent.
+// stops answering is dropped once enough rescans in a row miss it.
 func TestReceiverDropsDeadDeviceAfterFailures(t *testing.T) {
 	f := newFleet("public", "10.0.0.1", "10.0.0.2")
 
 	cfg := subnetTestConfig("10.0.0.0/29", "public")
-	cfg.Discovery.AllowedFailures = 1
-	// Disable rediscovery so the dead device is not simply re-added.
-	cfg.Discovery.RediscoveryInterval = time.Hour
+	cfg.Discovery.AllowedFailures = 2
 
 	r, _ := startReceiver(t, cfg, f.dial)
 	waitFor(t, 5*time.Second, "both devices to be discovered", func() bool {
@@ -282,6 +280,37 @@ func TestReceiverDropsDeadDeviceAfterFailures(t *testing.T) {
 	if len(remaining) != 1 || remaining[0].Address != "10.0.0.1" {
 		t.Errorf("remaining devices = %+v, want only 10.0.0.1", remaining)
 	}
+}
+
+// TestReceiverKeepsPollingThroughOutage: failed polls never drop a device, so
+// one that reboots between rescans is still polled and reports again at once,
+// instead of vanishing until the next rescan finds it.
+func TestReceiverKeepsPollingThroughOutage(t *testing.T) {
+	f := newFleet("public", "10.0.0.1")
+	cfg := subnetTestConfig("10.0.0.0/30", "public")
+	cfg.Discovery.AllowedFailures = 1
+	// No rescan during the test: only polls run.
+	cfg.Discovery.RediscoveryInterval = time.Hour
+
+	r, sink := startReceiver(t, cfg, f.dial)
+	waitFor(t, 5*time.Second, "the device to be discovered", func() bool {
+		return r.devices.Len() == 1
+	})
+
+	f.kill("10.0.0.1")
+	// Many failed polls (100 ms interval), far past allowed_failures.
+	time.Sleep(time.Second)
+	if r.devices.Len() != 1 {
+		t.Fatal("failed polls dropped the device; only missed rescans may")
+	}
+
+	f.mu.Lock()
+	f.live["10.0.0.1"] = true
+	f.mu.Unlock()
+	before := sink.DataPointCount()
+	waitFor(t, 5*time.Second, "metrics again after the device came back", func() bool {
+		return sink.DataPointCount() > before+10
+	})
 }
 
 // TestReceiverPicksUpNewDeviceOnRediscovery covers the other half of the
@@ -682,13 +711,12 @@ func TestReceiverStaticDeviceIsNotDuplicatedByScan(t *testing.T) {
 }
 
 // TestReceiverAgesOutDeviceWhoseSubnetWasRemoved: a restored device whose
-// subnet is no longer configured can never poll successfully; it must spend its
-// failure budget and be dropped rather than being error-logged forever.
+// subnet is no longer configured is never found by a rescan; it must age out
+// rather than being polled and error-logged forever.
 func TestReceiverAgesOutDeviceWhoseSubnetWasRemoved(t *testing.T) {
 	f := newFleet("public", "10.0.0.1")
 	cfg := subnetTestConfig("10.0.0.0/30", "public")
 	cfg.Discovery.AllowedFailures = 1
-	cfg.Discovery.RediscoveryInterval = time.Hour
 
 	r, _ := startReceiver(t, cfg, f.dial)
 

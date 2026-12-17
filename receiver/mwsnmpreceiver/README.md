@@ -44,7 +44,7 @@ receivers:
 | `pollers` | `50` | Maximum devices polled concurrently. An unreachable device holds a poller for at most `timeout x (retries+1)` (8 s by default), a device that goes quiet mid-poll for about 3 times that. |
 | `discovery.rediscovery_interval` | `1h` | How often subnets are rescanned. Set to `0` to scan once at startup only. |
 | `discovery.workers` | `10` | Concurrent probes during a scan. |
-| `discovery.allowed_failures` | `3` | Consecutive failures tolerated before a device is forgotten. |
+| `discovery.allowed_failures` | `3` | Rescans in a row that must miss a discovered device before it is forgotten, as the Datadog agent's `discovery_allowed_failures` (2 to 3 hours with the default 1h interval). Failed polls do not count: the device is reported unreachable and polled on, so a reboot never drops it. `0` counts as `1`. |
 | `subnets[]` | — | CIDR plus credentials. See below. |
 | `devices[]` | — | Explicitly configured devices, never aged out. |
 | `profiles.user_dir` | — | Profiles that shadow the embedded ones by name. |
@@ -303,7 +303,7 @@ metric resource attributes.
 
 | Attribute | Value |
 | --- | --- |
-| `otel.entity.event.type` | `entity_state`, or `entity_delete` when a device is dropped after `discovery.allowed_failures` failed polls |
+| `otel.entity.event.type` | `entity_state`. Nothing is sent when a device is dropped: as with the Datadog agent, its records stop and the backend ages it out. |
 | `otel.entity.type` | `network.device`, `network.interface`, `network.ip_address`, `network.link` or `network.vpn_tunnel` |
 | `otel.entity.id` | the item key, using the names the metrics already carry, so records join to metrics directly. The device ID `device_id` is `<namespace>:<ip>`, the same value as the metrics' `device_id` |
 | `otel.entity.interval` | `metadata.resend_interval` in ms; the backend can mark an item stale when it stops arriving |

@@ -311,15 +311,22 @@ func (r *snmpReceiver) discoveryLoop(ctx context.Context) {
 }
 
 func (r *snmpReceiver) scanAll(ctx context.Context) {
+	// seen holds the devices this round registered; failed the subnets whose
+	// scan did not complete, whose devices are not aged on this round.
+	seen := map[string]struct{}{}
+	failed := map[string]struct{}{}
 	for _, subnet := range r.cfg.subnetConfigs() {
 		if ctx.Err() != nil {
 			return
 		}
 		started := time.Now()
 		found, err := r.scanner.Scan(ctx, subnet)
-		if err != nil && ctx.Err() == nil {
-			r.logger.Error("subnet scan failed",
-				zap.String("network", subnet.Network), zap.Error(err))
+		if err != nil {
+			failed[subnet.Network] = struct{}{}
+			if ctx.Err() == nil {
+				r.logger.Error("subnet scan failed",
+					zap.String("network", subnet.Network), zap.Error(err))
+			}
 		}
 
 		// Exported IDs (<namespace>:<ip>) already owned by another registry
@@ -343,6 +350,7 @@ func (r *snmpReceiver) scanAll(ctx context.Context) {
 			}
 			owners[exported] = device.ID
 			registered++
+			seen[device.ID] = struct{}{}
 			r.devices.Upsert(device)
 
 			// Resolve the profile now rather than on first poll. Matching is a
@@ -370,10 +378,42 @@ func (r *snmpReceiver) scanAll(ctx context.Context) {
 			zap.Duration("took", time.Since(started)))
 	}
 
+	if ctx.Err() != nil {
+		return
+	}
+	r.ageOutMissed(seen, failed)
+
 	// Persist after each round so a crash does not lose a completed scan.
 	if err := r.devices.Save(ctx); err != nil {
 		r.logger.Warn("could not persist the device registry", zap.Error(err))
 	}
+}
+
+// ageOutMissed counts a miss for every discovered device this round did not
+// find, and forgets the ones that ran out of allowed misses, as the Datadog
+// agent does on its discovery. A device whose subnet is no longer configured is
+// never found, so it ages out the same way.
+//
+// Nothing is sent to the backend: the device's records stop arriving and the
+// backend removes it once they are stale, as Datadog's backend does.
+func (r *snmpReceiver) ageOutMissed(seen, failed map[string]struct{}) {
+	for _, device := range r.devices.Devices() {
+		if device.Static {
+			continue
+		}
+		if _, ok := seen[device.ID]; ok {
+			continue
+		}
+		if _, ok := failed[device.Subnet]; ok {
+			continue
+		}
+		if r.devices.MarkMissed(device.ID) {
+			r.logger.Info("device dropped after missed rescans",
+				zap.String("device", device.Address),
+				zap.Int("allowed_failures", r.cfg.Discovery.AllowedFailures))
+		}
+	}
+	r.forgetDroppedStates()
 }
 
 // pollLoop schedules device polls, spreading them across the collection interval
@@ -512,9 +552,8 @@ func (r *snmpReceiver) pollDevice(ctx context.Context, device discovery.Device) 
 
 	credentials, err := r.credentialsFor(device)
 	if err != nil {
-		// Counted as a failed poll so a device whose subnet was removed from
-		// the config is aged out by its failure budget instead of being
-		// re-polled and re-persisted forever.
+		// A device whose subnet was removed from the config; rescans never
+		// find it again, so it ages out (ageOutMissed).
 		r.failPoll(ctx, device, fmt.Errorf("no credentials: %w", err), diagOpenConnection, report.DeviceStatusUnreachable)
 		return
 	}
@@ -622,22 +661,13 @@ func (r *snmpReceiver) pollDevice(ctx context.Context, device discovery.Device) 
 		zap.Int("unmapped_metrics", len(buildReport.GeneratedMetrics)))
 }
 
-// failPoll records a failed poll and drops the device once its budget is spent.
-// With the inventory flow on, it also sends the device's status and diagnosis,
-// or an entity_delete once the device is dropped.
+// failPoll records a failed poll: the device is reported unreachable (or its
+// diagnosis sent) and stays polled. Only missed rescans drop it (ageOutMissed),
+// so a device that reboots comes back on its next poll.
 func (r *snmpReceiver) failPoll(ctx context.Context, device discovery.Device, cause error,
 	diag report.Diagnosis, status int64) {
 
 	r.telemetry.pollErrors.Add(ctx, 1)
-	if dropped := r.devices.MarkFailure(device.ID); dropped {
-		r.logger.Info("device dropped after repeated failures",
-			zap.String("device", device.Address), zap.Error(cause))
-		if r.inventoryEnabled() {
-			r.reportDeleted(ctx, device, r.stateFor(device).lastResource)
-		}
-		r.forgetState(device.ID)
-		return
-	}
 	r.logger.Debug("poll failed", zap.String("device", device.Address), zap.Error(cause))
 	r.reportReachability(ctx, device, status == report.DeviceStatusReachable)
 	if r.inventoryEnabled() {
@@ -758,10 +788,21 @@ func (r *snmpReceiver) stateFor(device discovery.Device) *deviceState {
 	return state
 }
 
-func (r *snmpReceiver) forgetState(id string) {
+// forgetDroppedStates frees the poll state of devices no longer in the
+// registry. It runs after each rescan rather than on each drop, so a poll that
+// was in flight during the drop and recreated the state is cleaned up next time.
+func (r *snmpReceiver) forgetDroppedStates() {
+	known := map[string]struct{}{}
+	for _, device := range r.devices.Devices() {
+		known[device.ID] = struct{}{}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.state, id)
+	for id := range r.state {
+		if _, ok := known[id]; !ok {
+			delete(r.state, id)
+		}
+	}
 }
 
 // Socket modes, decided on a device's first poll and then kept, as in the
