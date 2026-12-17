@@ -121,8 +121,9 @@ type DiscoveryConfig struct {
 	RediscoveryInterval time.Duration `mapstructure:"rediscovery_interval"`
 	// Workers bounds concurrent probes during a scan.
 	Workers int `mapstructure:"workers"`
-	// AllowedFailures is how many consecutive failures a device tolerates before
-	// being forgotten.
+	// AllowedFailures is how many rescans in a row must miss a discovered
+	// device before it is forgotten (0 counts as 1). Failed polls do not count:
+	// the device is reported unreachable and kept polling until then.
 	AllowedFailures int `mapstructure:"allowed_failures"`
 }
 

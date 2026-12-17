@@ -231,14 +231,14 @@ func TestRegistryLifecycle(t *testing.T) {
 		t.Fatalf("Len = %d, want 1", reg.Len())
 	}
 
-	// Three failures are tolerated; the fourth drops the device.
-	for i := 1; i <= 3; i++ {
-		if dropped := reg.MarkFailure("a"); dropped {
-			t.Fatalf("dropped after %d failures, want tolerance of 3", i)
+	// As in the Datadog agent, the third missed rescan in a row drops it.
+	for i := 1; i <= 2; i++ {
+		if dropped := reg.MarkMissed("a"); dropped {
+			t.Fatalf("dropped after %d misses, want a drop on the 3rd", i)
 		}
 	}
-	if dropped := reg.MarkFailure("a"); !dropped {
-		t.Error("expected the device to be dropped after exceeding allowed failures")
+	if dropped := reg.MarkMissed("a"); !dropped {
+		t.Error("expected the device to be dropped on its 3rd missed rescan")
 	}
 	if reg.Len() != 0 {
 		t.Errorf("Len = %d after drop, want 0", reg.Len())
@@ -246,22 +246,32 @@ func TestRegistryLifecycle(t *testing.T) {
 }
 
 // TestRegistrySuccessResetsFailures covers a flapping device: it must not be
-// dropped by failures accumulated across unrelated outages.
+// dropped by misses accumulated across unrelated outages.
 func TestRegistrySuccessResetsFailures(t *testing.T) {
-	reg := discovery.NewRegistry(2, nil)
+	reg := discovery.NewRegistry(3, nil)
 	reg.Upsert(discovery.Device{ID: "a", Address: "10.0.0.1"})
 
-	reg.MarkFailure("a")
-	reg.MarkFailure("a")
+	reg.MarkMissed("a")
+	reg.MarkMissed("a")
 	reg.MarkSuccess("a", time.Now())
-	reg.MarkFailure("a")
-	reg.MarkFailure("a")
+	reg.MarkMissed("a")
+	reg.MarkMissed("a")
 
 	if reg.Len() != 1 {
 		t.Error("a device that recovered in between must not be dropped")
 	}
-	if dropped := reg.MarkFailure("a"); !dropped {
-		t.Error("expected a drop once the budget is exhausted again")
+	if dropped := reg.MarkMissed("a"); !dropped {
+		t.Error("expected a drop on the 3rd miss in a row")
+	}
+}
+
+// TestRegistryZeroAllowedFailuresDropsOnFirstMiss: 0 is read as 1, so a
+// device is never kept forever by a zero budget.
+func TestRegistryZeroAllowedFailuresDropsOnFirstMiss(t *testing.T) {
+	reg := discovery.NewRegistry(0, nil)
+	reg.Upsert(discovery.Device{ID: "a", Address: "10.0.0.1"})
+	if dropped := reg.MarkMissed("a"); !dropped {
+		t.Error("expected a drop on the first miss with allowed_failures 0")
 	}
 }
 
@@ -272,7 +282,7 @@ func TestRegistryNeverDropsStaticDevices(t *testing.T) {
 	reg.Upsert(discovery.Device{ID: "pinned", Address: "10.9.9.1", Static: true})
 
 	for range 10 {
-		if dropped := reg.MarkFailure("pinned"); dropped {
+		if dropped := reg.MarkMissed("pinned"); dropped {
 			t.Fatal("a statically configured device must never be dropped")
 		}
 	}
@@ -421,7 +431,7 @@ func TestScanThenRegistryConverges(t *testing.T) {
 
 	scanner := &discovery.Scanner{Workers: 8, Dial: fleet.dial}
 	subnet := publicSubnet("10.0.0.0/28", "public")
-	reg := discovery.NewRegistry(2, nil)
+	reg := discovery.NewRegistry(3, nil)
 
 	found, err := scanner.Scan(context.Background(), subnet)
 	if err != nil {
@@ -451,7 +461,7 @@ func TestScanThenRegistryConverges(t *testing.T) {
 		}
 		for _, dev := range reg.Devices() {
 			if !seen[dev.ID] {
-				reg.MarkFailure(dev.ID)
+				reg.MarkMissed(dev.ID)
 			}
 		}
 		if _, still := reg.Get(lost); !still {
@@ -459,7 +469,7 @@ func TestScanThenRegistryConverges(t *testing.T) {
 		}
 	}
 
-	reg.MarkFailure(lost)
+	reg.MarkMissed(lost)
 	if _, still := reg.Get(lost); still {
 		t.Error("expected the absent device to be dropped once its budget was spent")
 	}

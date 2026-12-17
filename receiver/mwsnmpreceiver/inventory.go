@@ -165,22 +165,6 @@ func (r *snmpReceiver) reportFailure(ctx context.Context, device discovery.Devic
 	r.sendRecords(ctx, state, resource, []report.Record{record}, time.Now())
 }
 
-// reportDeleted tells the backend a device is gone, after it ran out of its
-// failure budget.
-func (r *snmpReceiver) reportDeleted(ctx context.Context, device discovery.Device, resource pcommon.Map) {
-	events := experimentalmetricmetadata.NewEntityEventsSlice()
-	event := events.AppendEmpty()
-	event.SetTimestamp(pcommon.NewTimestampFromTime(time.Now()))
-	info := r.deviceInfo(device, "")
-	event.ID().PutStr(report.AttrDeviceID, info.ID)
-	event.SetEntityDelete().SetEntityType(report.EntityDevice)
-
-	if resource == (pcommon.Map{}) {
-		resource = minimalResource(info)
-	}
-	r.consumeEvents(ctx, device.Address, events, resource)
-}
-
 // sendRecords sends what changed and remembers it on success.
 func (r *snmpReceiver) sendRecords(ctx context.Context, state *deviceState, resource pcommon.Map,
 	records []report.Record, now time.Time,

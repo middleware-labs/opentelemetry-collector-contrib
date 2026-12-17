@@ -1,6 +1,6 @@
 // Package discovery finds SNMP devices on configured subnets and tracks their
-// lifecycle: which credential answered, how many consecutive probes have failed,
-// and which profile matched.
+// lifecycle: which credential answered, how many rescans in a row have missed
+// it, and which profile matched.
 //
 // The registry is persisted so an agent restart resumes monitoring immediately
 // instead of rescanning cold.
@@ -32,8 +32,10 @@ type Device struct {
 	SysObjectID string `json:"sys_object_id,omitempty"`
 	ProfileName string `json:"profile,omitempty"`
 
-	// Failures counts consecutive failed polls or probes. A device is only
-	// forgotten after AllowedFailures, so a brief outage does not drop it.
+	// Failures counts the subnet rescans in a row that did not find the device
+	// with no successful poll in between. Failed polls do not count, so a
+	// reboot never drops a device: it is forgotten only after AllowedFailures
+	// missed rescans, as in the Datadog agent.
 	Failures int `json:"failures"`
 	// Static marks a device from the devices: list, which is never aged out.
 	Static bool `json:"static,omitempty"`
@@ -56,8 +58,7 @@ type Registry struct {
 	mu      sync.RWMutex
 	devices map[string]*Device
 
-	// allowedFailures is how many consecutive failures a device tolerates
-	// before being forgotten.
+	// allowedFailures is how many missed rescans in a row drop a device.
 	allowedFailures int
 
 	store Persistence
@@ -66,8 +67,8 @@ type Registry struct {
 // NewRegistry returns a registry. store may be nil, in which case the device set
 // is in-memory only and a restart rescans.
 func NewRegistry(allowedFailures int, store Persistence) *Registry {
-	if allowedFailures < 0 {
-		allowedFailures = 0
+	if allowedFailures < 1 {
+		allowedFailures = 1
 	}
 	return &Registry{
 		devices:         map[string]*Device{},
@@ -164,20 +165,22 @@ func (r *Registry) MarkSuccess(id string, at time.Time) {
 	}
 }
 
-// MarkFailure records a failed poll, reporting whether the device was dropped.
+// MarkMissed records a rescan that did not find the device, reporting whether
+// the device was dropped. It is dropped on its allowedFailures-th miss in a row,
+// as the Datadog agent drops it on its allowed_failures-th failed discovery.
 //
 // Static devices are never dropped: the operator asserted they exist, so a
 // persistent failure is a condition to report rather than a reason to forget.
-func (r *Registry) MarkFailure(id string) (dropped bool) {
+func (r *Registry) MarkMissed(id string) (dropped bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	dev, ok := r.devices[id]
-	if !ok {
+	if !ok || dev.Static {
 		return false
 	}
 	dev.Failures++
-	if dev.Static || dev.Failures <= r.allowedFailures {
+	if dev.Failures < r.allowedFailures {
 		return false
 	}
 	delete(r.devices, id)
