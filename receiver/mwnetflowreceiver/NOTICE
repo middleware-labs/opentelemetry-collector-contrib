@@ -1,0 +1,26 @@
+mwnetflow receiver
+Copyright The OpenTelemetry Authors
+
+--------------------------------------------------------------------------------
+
+This product contains code adapted from the Datadog Agent.
+
+   internal/flowagg/aggregator.go   from comp/netflow/flowaggregator
+                                    (flowaccumulator.go, flowscheduler.go,
+                                    aggregator.go)
+   internal/flowagg/portrollup.go   from comp/netflow/portrollup
+   internal/flowagg/topn.go         from comp/netflow/topn
+   internal/flowagg/flow.go         from comp/netflow/common/flow.go
+   extras.go                        flow direction and biflow split, from
+                                    comp/netflow/goflowlib (convert.go
+                                    splitBiflow, netflowstate biflow mappings)
+   internal/rdns/rdns.go            design and defaults of comp/rdnsquerier
+
+   Source: https://github.com/DataDog/datadog-agent
+   License: Apache License, Version 2.0
+   Copyright 2016-present Datadog, Inc.
+   This product includes software developed at Datadog
+   (https://www.datadoghq.com/).
+
+names.go copies the protocol name tables of the upstream OpenTelemetry
+Collector Contrib netflowreceiver (Apache License, Version 2.0).
