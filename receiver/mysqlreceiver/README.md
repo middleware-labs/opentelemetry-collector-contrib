@@ -57,6 +57,15 @@ GRANT BACKUP_ADMIN ON *.* TO '<your-user>'@'%';
 
 MySQL 8.0.30 and later versions do not require `BACKUP_ADMIN` for these metrics.
 
+Collecting the disabled-by-default `mysql.innodb.deadlocks` metric reads `information_schema.innodb_metrics`,
+which requires the `PROCESS` privilege:
+
+```sql
+GRANT PROCESS ON *.* TO '<your-user>'@'%';
+```
+
+When the `lock_deadlocks` counter is disabled (`innodb_monitor_disable`), the metric is left out.
+
 ## Configuration
 
 
