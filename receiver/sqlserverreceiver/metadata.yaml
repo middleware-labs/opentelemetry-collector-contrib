@@ -344,10 +344,28 @@ attributes:
     description: Number of physical reads performed by the query.
     type: int
     requirement_level: recommended
+  sqlserver.replica.local:
+    description: Whether the replica is the server the receiver is connected to.
+    type: bool
+    requirement_level: recommended
   sqlserver.replica.name:
     description: The name of the SQL Server Availability Group replica.
     type: string
     requirement_level: recommended
+  sqlserver.replica.role:
+    description: The role of the replica for the database.
+    type: string
+    requirement_level: recommended
+    enum: [primary, secondary]
+  sqlserver.replica.suspended:
+    description: Whether data movement of the database replica is suspended.
+    type: bool
+    requirement_level: recommended
+  sqlserver.replica.synchronization.state:
+    description: The data movement state of the database replica.
+    type: string
+    requirement_level: recommended
+    enum: [synchronized, synchronizing, not_synchronizing, reverting, initializing]
   sqlserver.request_status:
     description: Status of the request (e.g., running, suspended).
     type: string
@@ -674,6 +692,15 @@ metrics:
     gauge:
       value_type: double
     attributes: [sqlserver.availability_group.name, sqlserver.replica.name]
+    extended_documentation: This metric is only available when the receiver is configured to directly connect to SQL Server and the instance has Always On Availability Groups enabled.
+  sqlserver.availability_group.replica.status:
+    enabled: false
+    description: One point per database replica the server sees, always 1. The role, synchronization state, suspended and local flags are attributes.
+    stability: development
+    unit: "1"
+    gauge:
+      value_type: int
+    attributes: [sqlserver.availability_group.name, sqlserver.replica.name, db.namespace, sqlserver.replica.role, sqlserver.replica.synchronization.state, sqlserver.replica.suspended, sqlserver.replica.local]
     extended_documentation: This metric is only available when the receiver is configured to directly connect to SQL Server and the instance has Always On Availability Groups enabled.
   sqlserver.batch.request.rate:
     enabled: true

@@ -615,7 +615,8 @@ func isAvailabilityGroupQueryEnabled(metrics *metadata.MetricsConfig) bool {
 		return false
 	}
 
-	return metrics.SqlserverAvailabilityGroupDatabaseReplicaSecondaryLag.Enabled ||
+	return metrics.SqlserverAvailabilityGroupReplicaStatus.Enabled ||
+		metrics.SqlserverAvailabilityGroupDatabaseReplicaSecondaryLag.Enabled ||
 		metrics.SqlserverAvailabilityGroupDatabaseReplicaQueueSize.Enabled ||
 		metrics.SqlserverAvailabilityGroupDatabaseReplicaQueueRate.Enabled
 }

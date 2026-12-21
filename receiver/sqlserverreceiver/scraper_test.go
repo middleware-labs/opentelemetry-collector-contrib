@@ -144,6 +144,7 @@ func configureAllScraperMetricsAndEvents(cfg *Config, enabled bool) {
 	cfg.MetricsBuilderConfig.Metrics.SqlserverAvailabilityGroupDatabaseReplicaSecondaryLag.Enabled = enabled
 	cfg.MetricsBuilderConfig.Metrics.SqlserverAvailabilityGroupDatabaseReplicaQueueSize.Enabled = enabled
 	cfg.MetricsBuilderConfig.Metrics.SqlserverAvailabilityGroupDatabaseReplicaQueueRate.Enabled = enabled
+	cfg.MetricsBuilderConfig.Metrics.SqlserverAvailabilityGroupReplicaStatus.Enabled = enabled
 	cfg.LogsBuilderConfig.Events.DbServerTopQuery.Enabled = enabled
 	cfg.LogsBuilderConfig.Events.DbServerQuerySample.Enabled = enabled
 	cfg.LogsBuilderConfig.Events.DbServerQueryPlan.Enabled = enabled

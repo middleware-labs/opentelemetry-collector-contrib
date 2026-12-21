@@ -295,6 +295,28 @@ This metric is only available when the receiver is configured to directly connec
 | sqlserver.availability_group.name | The name of the SQL Server Availability Group. | Any Str | Recommended | - |
 | sqlserver.replica.name | The name of the SQL Server Availability Group replica. | Any Str | Recommended | - |
 
+### sqlserver.availability_group.replica.status
+
+One point per database replica the server sees, always 1. The role, synchronization state, suspended and local flags are attributes.
+
+This metric is only available when the receiver is configured to directly connect to SQL Server and the instance has Always On Availability Groups enabled.
+
+| Unit | Metric Type | Value Type | Stability |
+| ---- | ----------- | ---------- | --------- |
+| 1 | Gauge | Int | Development |
+
+#### Attributes
+
+| Name | Description | Values | Requirement Level | Semantic Convention |
+| ---- | ----------- | ------ | ----------------- | ------------------- |
+| sqlserver.availability_group.name | The name of the SQL Server Availability Group. | Any Str | Recommended | - |
+| sqlserver.replica.name | The name of the SQL Server Availability Group replica. | Any Str | Recommended | - |
+| db.namespace | The database name. | Any Str | Recommended | - |
+| sqlserver.replica.role | The role of the replica for the database. | Str: ``primary``, ``secondary`` | Recommended | - |
+| sqlserver.replica.synchronization.state | The data movement state of the database replica. | Str: ``synchronized``, ``synchronizing``, ``not_synchronizing``, ``reverting``, ``initializing`` | Recommended | - |
+| sqlserver.replica.suspended | Whether data movement of the database replica is suspended. | Any Bool | Recommended | - |
+| sqlserver.replica.local | Whether the replica is the server the receiver is connected to. | Any Bool | Recommended | - |
+
 ### sqlserver.clr.execution.time
 
 Total time spent executing in the CLR. Only non-zero when CLR integration is enabled and CLR code has been executed.

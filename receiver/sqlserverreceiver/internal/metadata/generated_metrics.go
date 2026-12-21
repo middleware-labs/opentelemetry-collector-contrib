@@ -640,6 +640,70 @@ var MapAttributeSqlserverPlanGuidanceResult = map[string]AttributeSqlserverPlanG
 	"misguided": AttributeSqlserverPlanGuidanceResultMisguided,
 }
 
+// AttributeSqlserverReplicaRole specifies the value sqlserver.replica.role attribute.
+type AttributeSqlserverReplicaRole int
+
+const (
+	_ AttributeSqlserverReplicaRole = iota
+	AttributeSqlserverReplicaRolePrimary
+	AttributeSqlserverReplicaRoleSecondary
+)
+
+// String returns the string representation of the AttributeSqlserverReplicaRole.
+func (av AttributeSqlserverReplicaRole) String() string {
+	switch av {
+	case AttributeSqlserverReplicaRolePrimary:
+		return "primary"
+	case AttributeSqlserverReplicaRoleSecondary:
+		return "secondary"
+	}
+	return ""
+}
+
+// MapAttributeSqlserverReplicaRole is a helper map of string to AttributeSqlserverReplicaRole attribute value.
+var MapAttributeSqlserverReplicaRole = map[string]AttributeSqlserverReplicaRole{
+	"primary":   AttributeSqlserverReplicaRolePrimary,
+	"secondary": AttributeSqlserverReplicaRoleSecondary,
+}
+
+// AttributeSqlserverReplicaSynchronizationState specifies the value sqlserver.replica.synchronization.state attribute.
+type AttributeSqlserverReplicaSynchronizationState int
+
+const (
+	_ AttributeSqlserverReplicaSynchronizationState = iota
+	AttributeSqlserverReplicaSynchronizationStateSynchronized
+	AttributeSqlserverReplicaSynchronizationStateSynchronizing
+	AttributeSqlserverReplicaSynchronizationStateNotSynchronizing
+	AttributeSqlserverReplicaSynchronizationStateReverting
+	AttributeSqlserverReplicaSynchronizationStateInitializing
+)
+
+// String returns the string representation of the AttributeSqlserverReplicaSynchronizationState.
+func (av AttributeSqlserverReplicaSynchronizationState) String() string {
+	switch av {
+	case AttributeSqlserverReplicaSynchronizationStateSynchronized:
+		return "synchronized"
+	case AttributeSqlserverReplicaSynchronizationStateSynchronizing:
+		return "synchronizing"
+	case AttributeSqlserverReplicaSynchronizationStateNotSynchronizing:
+		return "not_synchronizing"
+	case AttributeSqlserverReplicaSynchronizationStateReverting:
+		return "reverting"
+	case AttributeSqlserverReplicaSynchronizationStateInitializing:
+		return "initializing"
+	}
+	return ""
+}
+
+// MapAttributeSqlserverReplicaSynchronizationState is a helper map of string to AttributeSqlserverReplicaSynchronizationState attribute value.
+var MapAttributeSqlserverReplicaSynchronizationState = map[string]AttributeSqlserverReplicaSynchronizationState{
+	"synchronized":      AttributeSqlserverReplicaSynchronizationStateSynchronized,
+	"synchronizing":     AttributeSqlserverReplicaSynchronizationStateSynchronizing,
+	"not_synchronizing": AttributeSqlserverReplicaSynchronizationStateNotSynchronizing,
+	"reverting":         AttributeSqlserverReplicaSynchronizationStateReverting,
+	"initializing":      AttributeSqlserverReplicaSynchronizationStateInitializing,
+}
+
 // AttributeSqlserverTempdbAllocationPageType specifies the value sqlserver.tempdb.allocation.page_type attribute.
 type AttributeSqlserverTempdbAllocationPageType int
 
@@ -947,6 +1011,10 @@ var MetricsInfo = metricsInfo{
 	SqlserverAvailabilityGroupDatabaseReplicaSecondaryLag: metricInfo{
 		Name:       "sqlserver.availability_group.database_replica.secondary_lag",
 		Attributes: []string{"sqlserver.availability_group.name", "sqlserver.replica.name"},
+	},
+	SqlserverAvailabilityGroupReplicaStatus: metricInfo{
+		Name:       "sqlserver.availability_group.replica.status",
+		Attributes: []string{"sqlserver.availability_group.name", "sqlserver.replica.name", "db.namespace", "sqlserver.replica.role", "sqlserver.replica.synchronization.state", "sqlserver.replica.suspended", "sqlserver.replica.local"},
 	},
 	SqlserverBatchRequestRate: metricInfo{
 		Name: "sqlserver.batch.request.rate",
@@ -1307,6 +1375,7 @@ type metricsInfo struct {
 	SqlserverAvailabilityGroupDatabaseReplicaQueueRate    metricInfo
 	SqlserverAvailabilityGroupDatabaseReplicaQueueSize    metricInfo
 	SqlserverAvailabilityGroupDatabaseReplicaSecondaryLag metricInfo
+	SqlserverAvailabilityGroupReplicaStatus               metricInfo
 	SqlserverBatchRequestRate                             metricInfo
 	SqlserverBatchSQLCompilationRate                      metricInfo
 	SqlserverBatchSQLRecompilationRate                    metricInfo
@@ -1799,6 +1868,115 @@ func (m *metricSqlserverAvailabilityGroupDatabaseReplicaSecondaryLag) emit(metri
 
 func newMetricSqlserverAvailabilityGroupDatabaseReplicaSecondaryLag(cfg SqlserverAvailabilityGroupDatabaseReplicaSecondaryLagMetricConfig) metricSqlserverAvailabilityGroupDatabaseReplicaSecondaryLag {
 	m := metricSqlserverAvailabilityGroupDatabaseReplicaSecondaryLag{config: cfg}
+
+	if cfg.Enabled {
+		m.data = pmetric.NewMetric()
+		m.init()
+	}
+	return m
+}
+
+type metricSqlserverAvailabilityGroupReplicaStatus struct {
+	data          pmetric.Metric                                      // data buffer for generated metric.
+	config        SqlserverAvailabilityGroupReplicaStatusMetricConfig // metric config provided by user.
+	capacity      int                                                 // max observed number of data points added to the metric.
+	aggDataPoints []int64                                             // slice containing number of aggregated datapoints at each index
+	dpIndex       map[uint64]int                                      // maps a data point's hash to its index, for O(1) dedup lookup.
+}
+
+// init fills sqlserver.availability_group.replica.status metric with initial data.
+func (m *metricSqlserverAvailabilityGroupReplicaStatus) init() {
+	m.data.SetName("sqlserver.availability_group.replica.status")
+	m.data.SetDescription("One point per database replica the server sees, always 1. The role, synchronization state, suspended and local flags are attributes.")
+	m.data.SetUnit("1")
+	m.data.SetEmptyGauge()
+	m.data.Gauge().DataPoints().EnsureCapacity(m.capacity)
+	m.aggDataPoints = m.aggDataPoints[:0]
+	m.dpIndex = make(map[uint64]int, m.capacity)
+}
+
+func (m *metricSqlserverAvailabilityGroupReplicaStatus) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val int64, sqlserverAvailabilityGroupNameAttributeValue string, sqlserverReplicaNameAttributeValue string, dbNamespaceAttributeValue string, sqlserverReplicaRoleAttributeValue string, sqlserverReplicaSynchronizationStateAttributeValue string, sqlserverReplicaSuspendedAttributeValue bool, sqlserverReplicaLocalAttributeValue bool) {
+	if !m.config.Enabled {
+		return
+	}
+
+	dp := pmetric.NewNumberDataPoint()
+	dp.SetStartTimestamp(start)
+	dp.SetTimestamp(ts)
+	if slices.Contains(m.config.EnabledAttributes, SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverAvailabilityGroupName) {
+		dp.Attributes().PutStr("sqlserver.availability_group.name", sqlserverAvailabilityGroupNameAttributeValue)
+	}
+	if slices.Contains(m.config.EnabledAttributes, SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverReplicaName) {
+		dp.Attributes().PutStr("sqlserver.replica.name", sqlserverReplicaNameAttributeValue)
+	}
+	if slices.Contains(m.config.EnabledAttributes, SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeyDbNamespace) {
+		dp.Attributes().PutStr("db.namespace", dbNamespaceAttributeValue)
+	}
+	if slices.Contains(m.config.EnabledAttributes, SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverReplicaRole) {
+		dp.Attributes().PutStr("sqlserver.replica.role", sqlserverReplicaRoleAttributeValue)
+	}
+	if slices.Contains(m.config.EnabledAttributes, SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverReplicaSynchronizationState) {
+		dp.Attributes().PutStr("sqlserver.replica.synchronization.state", sqlserverReplicaSynchronizationStateAttributeValue)
+	}
+	if slices.Contains(m.config.EnabledAttributes, SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverReplicaSuspended) {
+		dp.Attributes().PutBool("sqlserver.replica.suspended", sqlserverReplicaSuspendedAttributeValue)
+	}
+	if slices.Contains(m.config.EnabledAttributes, SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverReplicaLocal) {
+		dp.Attributes().PutBool("sqlserver.replica.local", sqlserverReplicaLocalAttributeValue)
+	}
+
+	var s string
+	key := dataPointKey(dp)
+	dps := m.data.Gauge().DataPoints()
+	if i, ok := m.dpIndex[key]; ok {
+		dpi := dps.At(i)
+		switch s = m.config.AggregationStrategy; s {
+		case AggregationStrategySum, AggregationStrategyAvg:
+			dpi.SetIntValue(dpi.IntValue() + val)
+			m.aggDataPoints[i] += 1
+			return
+		case AggregationStrategyMin:
+			if dpi.IntValue() > val {
+				dpi.SetIntValue(val)
+			}
+			return
+		case AggregationStrategyMax:
+			if dpi.IntValue() < val {
+				dpi.SetIntValue(val)
+			}
+			return
+		}
+	}
+
+	dp.SetIntValue(val)
+	m.aggDataPoints = append(m.aggDataPoints, 1)
+	m.dpIndex[key] = dps.Len()
+	dp.MoveTo(dps.AppendEmpty())
+}
+
+// updateCapacity saves max length of data point slices that will be used for the slice capacity.
+func (m *metricSqlserverAvailabilityGroupReplicaStatus) updateCapacity() {
+	if m.data.Gauge().DataPoints().Len() > m.capacity {
+		m.capacity = m.data.Gauge().DataPoints().Len()
+	}
+}
+
+// emit appends recorded metric data to a metrics slice and prepares it for recording another set of data points.
+func (m *metricSqlserverAvailabilityGroupReplicaStatus) emit(metrics pmetric.MetricSlice) {
+	if m.config.Enabled && m.data.Gauge().DataPoints().Len() > 0 {
+		if m.config.AggregationStrategy == AggregationStrategyAvg {
+			for i, aggCount := range m.aggDataPoints {
+				m.data.Gauge().DataPoints().At(i).SetIntValue(m.data.Gauge().DataPoints().At(i).IntValue() / aggCount)
+			}
+		}
+		m.updateCapacity()
+		m.data.MoveTo(metrics.AppendEmpty())
+		m.init()
+	}
+}
+
+func newMetricSqlserverAvailabilityGroupReplicaStatus(cfg SqlserverAvailabilityGroupReplicaStatusMetricConfig) metricSqlserverAvailabilityGroupReplicaStatus {
+	m := metricSqlserverAvailabilityGroupReplicaStatus{config: cfg}
 
 	if cfg.Enabled {
 		m.data = pmetric.NewMetric()
@@ -8542,6 +8720,7 @@ type MetricsBuilder struct {
 	metricSqlserverAvailabilityGroupDatabaseReplicaQueueRate    metricSqlserverAvailabilityGroupDatabaseReplicaQueueRate
 	metricSqlserverAvailabilityGroupDatabaseReplicaQueueSize    metricSqlserverAvailabilityGroupDatabaseReplicaQueueSize
 	metricSqlserverAvailabilityGroupDatabaseReplicaSecondaryLag metricSqlserverAvailabilityGroupDatabaseReplicaSecondaryLag
+	metricSqlserverAvailabilityGroupReplicaStatus               metricSqlserverAvailabilityGroupReplicaStatus
 	metricSqlserverBatchRequestRate                             metricSqlserverBatchRequestRate
 	metricSqlserverBatchSQLCompilationRate                      metricSqlserverBatchSQLCompilationRate
 	metricSqlserverBatchSQLRecompilationRate                    metricSqlserverBatchSQLRecompilationRate
@@ -8675,6 +8854,7 @@ func NewMetricsBuilder(mbc MetricsBuilderConfig, settings receiver.Settings, opt
 		metricSqlserverAvailabilityGroupDatabaseReplicaQueueRate:    newMetricSqlserverAvailabilityGroupDatabaseReplicaQueueRate(mbc.Metrics.SqlserverAvailabilityGroupDatabaseReplicaQueueRate),
 		metricSqlserverAvailabilityGroupDatabaseReplicaQueueSize:    newMetricSqlserverAvailabilityGroupDatabaseReplicaQueueSize(mbc.Metrics.SqlserverAvailabilityGroupDatabaseReplicaQueueSize),
 		metricSqlserverAvailabilityGroupDatabaseReplicaSecondaryLag: newMetricSqlserverAvailabilityGroupDatabaseReplicaSecondaryLag(mbc.Metrics.SqlserverAvailabilityGroupDatabaseReplicaSecondaryLag),
+		metricSqlserverAvailabilityGroupReplicaStatus:               newMetricSqlserverAvailabilityGroupReplicaStatus(mbc.Metrics.SqlserverAvailabilityGroupReplicaStatus),
 		metricSqlserverBatchRequestRate:                             newMetricSqlserverBatchRequestRate(mbc.Metrics.SqlserverBatchRequestRate),
 		metricSqlserverBatchSQLCompilationRate:                      newMetricSqlserverBatchSQLCompilationRate(mbc.Metrics.SqlserverBatchSQLCompilationRate),
 		metricSqlserverBatchSQLRecompilationRate:                    newMetricSqlserverBatchSQLRecompilationRate(mbc.Metrics.SqlserverBatchSQLRecompilationRate),
@@ -8921,6 +9101,7 @@ func (mb *MetricsBuilder) EmitForResource(options ...ResourceMetricsOption) {
 	mb.metricSqlserverAvailabilityGroupDatabaseReplicaQueueRate.emit(ils.Metrics())
 	mb.metricSqlserverAvailabilityGroupDatabaseReplicaQueueSize.emit(ils.Metrics())
 	mb.metricSqlserverAvailabilityGroupDatabaseReplicaSecondaryLag.emit(ils.Metrics())
+	mb.metricSqlserverAvailabilityGroupReplicaStatus.emit(ils.Metrics())
 	mb.metricSqlserverBatchRequestRate.emit(ils.Metrics())
 	mb.metricSqlserverBatchSQLCompilationRate.emit(ils.Metrics())
 	mb.metricSqlserverBatchSQLRecompilationRate.emit(ils.Metrics())
@@ -9078,6 +9259,11 @@ func (mb *MetricsBuilder) RecordSqlserverAvailabilityGroupDatabaseReplicaQueueSi
 // RecordSqlserverAvailabilityGroupDatabaseReplicaSecondaryLagDataPoint adds a data point to sqlserver.availability_group.database_replica.secondary_lag metric.
 func (mb *MetricsBuilder) RecordSqlserverAvailabilityGroupDatabaseReplicaSecondaryLagDataPoint(ts pcommon.Timestamp, val float64, sqlserverAvailabilityGroupNameAttributeValue string, sqlserverReplicaNameAttributeValue string) {
 	mb.metricSqlserverAvailabilityGroupDatabaseReplicaSecondaryLag.recordDataPoint(mb.startTime, ts, val, sqlserverAvailabilityGroupNameAttributeValue, sqlserverReplicaNameAttributeValue)
+}
+
+// RecordSqlserverAvailabilityGroupReplicaStatusDataPoint adds a data point to sqlserver.availability_group.replica.status metric.
+func (mb *MetricsBuilder) RecordSqlserverAvailabilityGroupReplicaStatusDataPoint(ts pcommon.Timestamp, val int64, sqlserverAvailabilityGroupNameAttributeValue string, sqlserverReplicaNameAttributeValue string, dbNamespaceAttributeValue string, sqlserverReplicaRoleAttributeValue AttributeSqlserverReplicaRole, sqlserverReplicaSynchronizationStateAttributeValue AttributeSqlserverReplicaSynchronizationState, sqlserverReplicaSuspendedAttributeValue bool, sqlserverReplicaLocalAttributeValue bool) {
+	mb.metricSqlserverAvailabilityGroupReplicaStatus.recordDataPoint(mb.startTime, ts, val, sqlserverAvailabilityGroupNameAttributeValue, sqlserverReplicaNameAttributeValue, dbNamespaceAttributeValue, sqlserverReplicaRoleAttributeValue.String(), sqlserverReplicaSynchronizationStateAttributeValue.String(), sqlserverReplicaSuspendedAttributeValue, sqlserverReplicaLocalAttributeValue)
 }
 
 // RecordSqlserverBatchRequestRateDataPoint adds a data point to sqlserver.batch.request.rate metric.

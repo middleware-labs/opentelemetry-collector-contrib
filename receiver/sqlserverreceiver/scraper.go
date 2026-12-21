@@ -550,6 +550,10 @@ func (s *sqlServerScraperHelper) recordAvailabilityGroupMetrics(ctx context.Cont
 		redoRateKey         = "redo_rate"
 		replicaNameKey      = "replica_name"
 		secondaryLagKey     = "secondary_lag"
+		isPrimaryKey        = "is_primary_replica"
+		syncStateKey        = "synchronization_state"
+		isSuspendedKey      = "is_suspended"
+		isLocalKey          = "is_local"
 	)
 
 	rows, err := s.client.QueryRows(ctx)
@@ -572,6 +576,17 @@ func (s *sqlServerScraperHelper) recordAvailabilityGroupMetrics(ctx context.Cont
 
 		agName := row[agNameKey]
 		replicaName := row[replicaNameKey]
+
+		role := metadata.AttributeSqlserverReplicaRoleSecondary
+		if row[isPrimaryKey] == "1" {
+			role = metadata.AttributeSqlserverReplicaRolePrimary
+		}
+		syncState, knownSyncState := metadata.MapAttributeSqlserverReplicaSynchronizationState[strings.ReplaceAll(strings.ToLower(row[syncStateKey]), " ", "_")]
+		if knownSyncState {
+			s.mb.RecordSqlserverAvailabilityGroupReplicaStatusDataPoint(now, 1, agName, replicaName, row[databaseNameKey], role, syncState, row[isSuspendedKey] == "1", row[isLocalKey] == "1")
+		} else {
+			errs = append(errs, fmt.Errorf("row %d: unknown synchronization state %q", i, row[syncStateKey]))
+		}
 
 		if row[logSendQueueSizeKey] != "" {
 			val, err = retrieveInt(row, logSendQueueSizeKey)
@@ -956,6 +971,7 @@ func (s *sqlServerScraperHelper) recordDatabasePerfCounterMetrics(ctx context.Co
 	const lockWaitTimeMS = "Lock Wait Time (ms)"
 	const lockWaits = "Lock Waits/sec"
 	const logGrowths = "Log Growths"
+	const percentLogUsed = "Percent Log Used"
 	const loginsPerSec = "Logins/sec"
 	const logoutPerSec = "Logouts/sec"
 	const misguidedPlanExecutionsPerSec = "Misguided plan executions/sec"
@@ -1510,6 +1526,14 @@ func (s *sqlServerScraperHelper) recordDatabasePerfCounterMetrics(ctx context.Co
 				errs = append(errs, err)
 			} else {
 				s.mb.RecordSqlserverTransactionLogGrowthCountDataPoint(now, int64(val.(float64)))
+			}
+		case percentLogUsed:
+			val, err := retrieveFloat(row, valueKey)
+			if err != nil {
+				err = fmt.Errorf("failed to parse valueKey for row %d: %w in %s", i, err, percentLogUsed)
+				errs = append(errs, err)
+			} else {
+				s.mb.RecordSqlserverTransactionLogUsageDataPoint(now, int64(val.(float64)))
 			}
 		case loginsPerSec:
 			val, err := retrieveFloat(row, valueKey)

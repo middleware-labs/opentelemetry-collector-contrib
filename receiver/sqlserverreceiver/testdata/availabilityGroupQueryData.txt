@@ -7,9 +7,13 @@
     "log_send_rate": "256",
     "redo_queue_size": "128",
     "redo_rate": "64",
-    "secondary_lag":"0.5",
+    "secondary_lag": "0.5",
     "computer_name": "testhost",
-    "sql_instance": "MSSQLSERVER"
+    "sql_instance": "MSSQLSERVER",
+    "is_primary_replica": "0",
+    "synchronization_state": "SYNCHRONIZED",
+    "is_suspended": "0",
+    "is_local": "0"
   },
   {
     "availability_group_name": "AG1",
@@ -19,9 +23,13 @@
     "log_send_rate": "512",
     "redo_queue_size": "256",
     "redo_rate": "128",
-    "secondary_lag":"",
+    "secondary_lag": "",
     "computer_name": "testhost",
-    "sql_instance": "MSSQLSERVER"
+    "sql_instance": "MSSQLSERVER",
+    "is_primary_replica": "0",
+    "synchronization_state": "SYNCHRONIZING",
+    "is_suspended": "1",
+    "is_local": "0"
   },
   {
     "availability_group_name": "AG1",
@@ -31,8 +39,28 @@
     "log_send_rate": "",
     "redo_queue_size": "64",
     "redo_rate": "32",
-    "secondary_lag":"1.2",
+    "secondary_lag": "1.2",
     "computer_name": "testhost",
-    "sql_instance": "MSSQLSERVER"
+    "sql_instance": "MSSQLSERVER",
+    "is_primary_replica": "0",
+    "synchronization_state": "NOT SYNCHRONIZING",
+    "is_suspended": "0",
+    "is_local": "1"
+  },
+  {
+    "availability_group_name": "AG1",
+    "database_name": "UserDB",
+    "replica_name": "node1",
+    "log_send_queue_size": "",
+    "log_send_rate": "",
+    "redo_queue_size": "",
+    "redo_rate": "",
+    "secondary_lag": "",
+    "computer_name": "testhost",
+    "sql_instance": "MSSQLSERVER",
+    "is_primary_replica": "1",
+    "synchronization_state": "SYNCHRONIZED",
+    "is_suspended": "0",
+    "is_local": "1"
   }
 ]

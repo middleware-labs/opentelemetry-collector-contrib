@@ -14,6 +14,9 @@ all_set:
     sqlserver.availability_group.database_replica.secondary_lag:
       enabled: true
       attributes: ["sqlserver.availability_group.name","sqlserver.replica.name"]
+    sqlserver.availability_group.replica.status:
+      enabled: true
+      attributes: ["sqlserver.availability_group.name","sqlserver.replica.name","db.namespace","sqlserver.replica.role","sqlserver.replica.synchronization.state","sqlserver.replica.suspended","sqlserver.replica.local"]
     sqlserver.batch.request.rate:
       enabled: true
     sqlserver.batch.sql_compilation.rate:
@@ -302,6 +305,9 @@ reaggregate_set:
       enabled: true
       attributes: []
     sqlserver.availability_group.database_replica.secondary_lag:
+      enabled: true
+      attributes: []
+    sqlserver.availability_group.replica.status:
       enabled: true
       attributes: []
     sqlserver.batch.request.rate:
@@ -594,6 +600,9 @@ none_set:
     sqlserver.availability_group.database_replica.secondary_lag:
       enabled: false
       attributes: ["sqlserver.availability_group.name","sqlserver.replica.name"]
+    sqlserver.availability_group.replica.status:
+      enabled: false
+      attributes: ["sqlserver.availability_group.name","sqlserver.replica.name","db.namespace","sqlserver.replica.role","sqlserver.replica.synchronization.state","sqlserver.replica.suspended","sqlserver.replica.local"]
     sqlserver.batch.request.rate:
       enabled: false
     sqlserver.batch.sql_compilation.rate:

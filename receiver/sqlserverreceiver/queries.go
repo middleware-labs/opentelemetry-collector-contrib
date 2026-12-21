@@ -1233,12 +1233,15 @@ SELECT
 	,' + @SecondaryLagCol + N'                              AS [secondary_lag]
 	,REPLACE(@@SERVERNAME,''\'','':'')                      AS [sql_instance]
 	,HOST_NAME()                                            AS [computer_name]
+	,CAST(sec.[is_primary_replica] AS int)                  AS [is_primary_replica]
+	,sec.[synchronization_state_desc]                       AS [synchronization_state]
+	,CAST(sec.[is_suspended] AS int)                        AS [is_suspended]
+	,CAST(sec.[is_local] AS int)                            AS [is_local]
 FROM sys.dm_hadr_database_replica_states AS sec WITH (NOLOCK)
 INNER JOIN sys.availability_replicas AS ar WITH (NOLOCK)
 	ON sec.[replica_id] = ar.[replica_id]
 INNER JOIN sys.availability_groups AS ag WITH (NOLOCK)
 	ON ar.[group_id] = ag.[group_id]
-WHERE sec.[is_primary_replica] = 0
 ORDER BY ag.[name], ar.[replica_server_name], DB_NAME(sec.[database_id]);'
 
 EXEC sp_executesql @SqlStatement;

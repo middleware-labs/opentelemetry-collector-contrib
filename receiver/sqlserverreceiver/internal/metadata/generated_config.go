@@ -199,6 +199,60 @@ func (ms *SqlserverAvailabilityGroupDatabaseReplicaSecondaryLagMetricConfig) Val
 	return nil
 }
 
+// SqlserverAvailabilityGroupReplicaStatusMetricAttributeKey specifies the key of an attribute for the sqlserver.availability_group.replica.status metric.
+type SqlserverAvailabilityGroupReplicaStatusMetricAttributeKey string
+
+const (
+	SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverAvailabilityGroupName       SqlserverAvailabilityGroupReplicaStatusMetricAttributeKey = "sqlserver.availability_group.name"
+	SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverReplicaName                 SqlserverAvailabilityGroupReplicaStatusMetricAttributeKey = "sqlserver.replica.name"
+	SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeyDbNamespace                          SqlserverAvailabilityGroupReplicaStatusMetricAttributeKey = "db.namespace"
+	SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverReplicaRole                 SqlserverAvailabilityGroupReplicaStatusMetricAttributeKey = "sqlserver.replica.role"
+	SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverReplicaSynchronizationState SqlserverAvailabilityGroupReplicaStatusMetricAttributeKey = "sqlserver.replica.synchronization.state"
+	SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverReplicaSuspended            SqlserverAvailabilityGroupReplicaStatusMetricAttributeKey = "sqlserver.replica.suspended"
+	SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverReplicaLocal                SqlserverAvailabilityGroupReplicaStatusMetricAttributeKey = "sqlserver.replica.local"
+)
+
+// SqlserverAvailabilityGroupReplicaStatusMetricConfig provides config for the sqlserver.availability_group.replica.status metric.
+type SqlserverAvailabilityGroupReplicaStatusMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+
+	AggregationStrategy string                                                      `mapstructure:"aggregation_strategy"`
+	EnabledAttributes   []SqlserverAvailabilityGroupReplicaStatusMetricAttributeKey `mapstructure:"attributes"`
+}
+
+func (ms *SqlserverAvailabilityGroupReplicaStatusMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
+func (ms *SqlserverAvailabilityGroupReplicaStatusMetricConfig) Validate() error {
+	for _, val := range ms.EnabledAttributes {
+		switch val {
+		case SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverAvailabilityGroupName, SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverReplicaName, SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeyDbNamespace, SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverReplicaRole, SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverReplicaSynchronizationState, SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverReplicaSuspended, SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverReplicaLocal:
+		default:
+			return fmt.Errorf("metric sqlserver.availability_group.replica.status doesn't have an attribute %v, valid attributes: [sqlserver.availability_group.name, sqlserver.replica.name, db.namespace, sqlserver.replica.role, sqlserver.replica.synchronization.state, sqlserver.replica.suspended, sqlserver.replica.local]", val)
+		}
+	}
+
+	switch ms.AggregationStrategy {
+	case AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax:
+	default:
+		return fmt.Errorf("invalid aggregation strategy %q, valid strategies: [%s, %s, %s, %s]", ms.AggregationStrategy, AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax)
+	}
+
+	return nil
+}
+
 // SqlserverBatchRequestRateMetricConfig provides config for the sqlserver.batch.request.rate metric.
 type SqlserverBatchRequestRateMetricConfig struct {
 	Enabled          bool `mapstructure:"enabled"`
@@ -3275,6 +3329,7 @@ type MetricsConfig struct {
 	SqlserverAvailabilityGroupDatabaseReplicaQueueRate    SqlserverAvailabilityGroupDatabaseReplicaQueueRateMetricConfig    `mapstructure:"sqlserver.availability_group.database_replica.queue.rate"`
 	SqlserverAvailabilityGroupDatabaseReplicaQueueSize    SqlserverAvailabilityGroupDatabaseReplicaQueueSizeMetricConfig    `mapstructure:"sqlserver.availability_group.database_replica.queue.size"`
 	SqlserverAvailabilityGroupDatabaseReplicaSecondaryLag SqlserverAvailabilityGroupDatabaseReplicaSecondaryLagMetricConfig `mapstructure:"sqlserver.availability_group.database_replica.secondary_lag"`
+	SqlserverAvailabilityGroupReplicaStatus               SqlserverAvailabilityGroupReplicaStatusMetricConfig               `mapstructure:"sqlserver.availability_group.replica.status"`
 	SqlserverBatchRequestRate                             SqlserverBatchRequestRateMetricConfig                             `mapstructure:"sqlserver.batch.request.rate"`
 	SqlserverBatchSQLCompilationRate                      SqlserverBatchSQLCompilationRateMetricConfig                      `mapstructure:"sqlserver.batch.sql_compilation.rate"`
 	SqlserverBatchSQLRecompilationRate                    SqlserverBatchSQLRecompilationRateMetricConfig                    `mapstructure:"sqlserver.batch.sql_recompilation.rate"`
@@ -3402,6 +3457,11 @@ func DefaultMetricsConfig() MetricsConfig {
 			Enabled:             false,
 			AggregationStrategy: AggregationStrategyAvg,
 			EnabledAttributes:   []SqlserverAvailabilityGroupDatabaseReplicaSecondaryLagMetricAttributeKey{SqlserverAvailabilityGroupDatabaseReplicaSecondaryLagMetricAttributeKeySqlserverAvailabilityGroupName, SqlserverAvailabilityGroupDatabaseReplicaSecondaryLagMetricAttributeKeySqlserverReplicaName},
+		},
+		SqlserverAvailabilityGroupReplicaStatus: SqlserverAvailabilityGroupReplicaStatusMetricConfig{
+			Enabled:             false,
+			AggregationStrategy: AggregationStrategyAvg,
+			EnabledAttributes:   []SqlserverAvailabilityGroupReplicaStatusMetricAttributeKey{SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverAvailabilityGroupName, SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverReplicaName, SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeyDbNamespace, SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverReplicaRole, SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverReplicaSynchronizationState, SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverReplicaSuspended, SqlserverAvailabilityGroupReplicaStatusMetricAttributeKeySqlserverReplicaLocal},
 		},
 		SqlserverBatchRequestRate: SqlserverBatchRequestRateMetricConfig{
 			Enabled: true,
