@@ -581,6 +581,9 @@ func (s *sqlServerScraperHelper) recordAvailabilityGroupMetrics(ctx context.Cont
 		if row[isPrimaryKey] == "1" {
 			role = metadata.AttributeSqlserverReplicaRolePrimary
 		}
+		// The queue, rate and lag columns describe a secondary; the primary's own row is there only
+		// for the replica status, so it never adds a point to them, NULL or not.
+		secondary := role == metadata.AttributeSqlserverReplicaRoleSecondary
 		syncState, knownSyncState := metadata.MapAttributeSqlserverReplicaSynchronizationState[strings.ReplaceAll(strings.ToLower(row[syncStateKey]), " ", "_")]
 		if knownSyncState {
 			s.mb.RecordSqlserverAvailabilityGroupReplicaStatusDataPoint(now, 1, agName, replicaName, row[databaseNameKey], role, syncState, row[isSuspendedKey] == "1", row[isLocalKey] == "1")
@@ -588,7 +591,7 @@ func (s *sqlServerScraperHelper) recordAvailabilityGroupMetrics(ctx context.Cont
 			errs = append(errs, fmt.Errorf("row %d: unknown synchronization state %q", i, row[syncStateKey]))
 		}
 
-		if row[logSendQueueSizeKey] != "" {
+		if secondary && row[logSendQueueSizeKey] != "" {
 			val, err = retrieveInt(row, logSendQueueSizeKey)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("row %d: %w", i, err))
@@ -597,7 +600,7 @@ func (s *sqlServerScraperHelper) recordAvailabilityGroupMetrics(ctx context.Cont
 			}
 		}
 
-		if row[logSendRateKey] != "" {
+		if secondary && row[logSendRateKey] != "" {
 			val, err = retrieveInt(row, logSendRateKey)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("row %d: %w", i, err))
@@ -606,7 +609,7 @@ func (s *sqlServerScraperHelper) recordAvailabilityGroupMetrics(ctx context.Cont
 			}
 		}
 
-		if row[redoQueueSizeKey] != "" {
+		if secondary && row[redoQueueSizeKey] != "" {
 			val, err = retrieveInt(row, redoQueueSizeKey)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("row %d: %w", i, err))
@@ -615,7 +618,7 @@ func (s *sqlServerScraperHelper) recordAvailabilityGroupMetrics(ctx context.Cont
 			}
 		}
 
-		if row[redoRateKey] != "" {
+		if secondary && row[redoRateKey] != "" {
 			val, err = retrieveInt(row, redoRateKey)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("row %d: %w", i, err))
@@ -625,7 +628,7 @@ func (s *sqlServerScraperHelper) recordAvailabilityGroupMetrics(ctx context.Cont
 		}
 
 		// secondary_lag_seconds is NULL on SQL Server < 2016
-		if row[secondaryLagKey] != "" {
+		if secondary && row[secondaryLagKey] != "" {
 			val, err = retrieveFloat(row, secondaryLagKey)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("row %d: %w", i, err))

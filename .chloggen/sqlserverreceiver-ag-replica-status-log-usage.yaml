@@ -18,7 +18,7 @@ issues: [159]
 subtext: |
   Middleware fork. The opt-in replica status metric has one point per database replica the server sees, with its role,
   synchronization state and whether it is suspended or local as attributes. The availability group query therefore also returns
-  the primary's rows; their queue, rate and lag columns are NULL, so the existing lag metrics still have no primary points.
+  the primary's rows; the existing queue, rate and lag metrics skip them, as before.
   `sqlserver.transaction_log.usage` was only read from Windows performance counters; it is now also read from the
   `Percent Log Used` counter the direct connection query already returned.
 
