@@ -309,7 +309,7 @@ Time a standby is behind its primary. 0 when the WAL receiver has replayed every
 
 ### postgresql.replica.streaming
 
-1 when the WAL receiver of a standby streams from its primary, else 0. Only on a server in recovery.
+1 when the WAL receiver of a standby streams from its primary, else 0. Only on a server in recovery, and left out when the role cannot read the receiver status (pg_read_all_stats, part of pg_monitor).
 
 | Unit | Metric Type | Value Type | Stability |
 | ---- | ----------- | ---------- | --------- |

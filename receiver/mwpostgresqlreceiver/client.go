@@ -1289,8 +1289,11 @@ func (c *postgreSQLClient) getMaxConnections(ctx context.Context) (int64, error)
 // replicaState is what a server in recovery knows about its own replication.
 type replicaState struct {
 	// source is "host:port" of the sender, empty when it cannot be told.
-	source        string
-	streaming     bool
+	source    string
+	streaming bool
+	// hasStreaming is false when the role cannot see the WAL receiver's status: without
+	// pg_read_all_stats, pg_stat_wal_receiver shows only the pid and nulls every other column.
+	hasStreaming  bool
 	lagSeconds    float64
 	hasLag        bool
 	plannedDelayS float64
@@ -1306,7 +1309,7 @@ func (c *postgreSQLClient) getReplicaState(ctx context.Context) (*replicaState, 
 	query := `SELECT
 		pg_is_in_recovery(),
 		w.pid IS NOT NULL,
-		coalesce(w.status = 'streaming', false),
+		w.status,
 		coalesce(w.sender_host, ''),
 		coalesce(w.sender_port, 0),
 		coalesce(pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn(), false),
@@ -1315,20 +1318,25 @@ func (c *postgreSQLClient) getReplicaState(ctx context.Context) (*replicaState, 
 		coalesce((SELECT setting FROM pg_settings WHERE name = 'primary_conninfo'), '')
 	FROM (SELECT 1) AS one LEFT JOIN pg_stat_wal_receiver w ON true`
 	var (
-		inRecovery, hasReceiver, streaming, caughtUp bool
-		senderHost, conninfo                         string
-		senderPort                                   int64
-		sinceReplay                                  sql.NullFloat64
-		plannedDelay                                 float64
+		inRecovery, hasReceiver, caughtUp bool
+		status                            sql.NullString
+		senderHost, conninfo              string
+		senderPort                        int64
+		sinceReplay                       sql.NullFloat64
+		plannedDelay                      float64
 	)
-	err := c.client.QueryRowContext(ctx, query).Scan(&inRecovery, &hasReceiver, &streaming, &senderHost, &senderPort, &caughtUp, &sinceReplay, &plannedDelay, &conninfo)
+	err := c.client.QueryRowContext(ctx, query).Scan(&inRecovery, &hasReceiver, &status, &senderHost, &senderPort, &caughtUp, &sinceReplay, &plannedDelay, &conninfo)
 	if err != nil {
 		return nil, fmt.Errorf("unable to query replica state: %w", err)
 	}
 	if !inRecovery {
 		return nil, nil
 	}
-	state := &replicaState{streaming: streaming, plannedDelayS: plannedDelay}
+	state := &replicaState{
+		streaming:     status.String == "streaming",
+		hasStreaming:  !hasReceiver || status.Valid,
+		plannedDelayS: plannedDelay,
+	}
 	switch {
 	case senderHost != "":
 		state.source = net.JoinHostPort(senderHost, strconv.FormatInt(senderPort, 10))

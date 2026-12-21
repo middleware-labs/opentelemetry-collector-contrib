@@ -3038,7 +3038,7 @@ type metricPostgresqlReplicaStreaming struct {
 // init fills postgresql.replica.streaming metric with initial data.
 func (m *metricPostgresqlReplicaStreaming) init() {
 	m.data.SetName("postgresql.replica.streaming")
-	m.data.SetDescription("1 when the WAL receiver of a standby streams from its primary, else 0. Only on a server in recovery.")
+	m.data.SetDescription("1 when the WAL receiver of a standby streams from its primary, else 0. Only on a server in recovery, and left out when the role cannot read the receiver status (pg_read_all_stats, part of pg_monitor).")
 	m.data.SetUnit("1")
 	m.data.SetEmptyGauge()
 	m.data.Gauge().DataPoints().EnsureCapacity(m.capacity)

@@ -1210,11 +1210,13 @@ func (p *postgreSQLScraper) collectReplicaState(
 	if state == nil {
 		return
 	}
-	streaming := int64(0)
-	if state.streaming {
-		streaming = 1
+	if state.hasStreaming {
+		streaming := int64(0)
+		if state.streaming {
+			streaming = 1
+		}
+		p.mb.RecordPostgresqlReplicaStreamingDataPoint(now, streaming, state.source)
 	}
-	p.mb.RecordPostgresqlReplicaStreamingDataPoint(now, streaming, state.source)
 	if state.hasLag {
 		p.mb.RecordPostgresqlReplicaLagDataPoint(now, state.lagSeconds, state.source)
 	}

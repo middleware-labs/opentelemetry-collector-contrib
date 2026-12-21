@@ -1452,7 +1452,7 @@ func TestMetricsBuilder(t *testing.T) {
 						validatedMetrics["postgresql.replica.streaming"] = true
 						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
 						assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
-						assert.Equal(t, "1 when the WAL receiver of a standby streams from its primary, else 0. Only on a server in recovery.", mi.Description())
+						assert.Equal(t, "1 when the WAL receiver of a standby streams from its primary, else 0. Only on a server in recovery, and left out when the role cannot read the receiver status (pg_read_all_stats, part of pg_monitor).", mi.Description())
 						assert.Equal(t, "1", mi.Unit())
 						dp := mi.Gauge().DataPoints().At(0)
 						assert.Equal(t, start, dp.StartTimestamp())
@@ -1469,7 +1469,7 @@ func TestMetricsBuilder(t *testing.T) {
 						// 2 points: the merged one above, plus one with a different timestamp that must not have merged with it.
 						assert.Equal(t, 2, mi.Gauge().DataPoints().Len())
 						assert.Equal(t, ts+1, mi.Gauge().DataPoints().At(1).Timestamp())
-						assert.Equal(t, "1 when the WAL receiver of a standby streams from its primary, else 0. Only on a server in recovery.", mi.Description())
+						assert.Equal(t, "1 when the WAL receiver of a standby streams from its primary, else 0. Only on a server in recovery, and left out when the role cannot read the receiver status (pg_read_all_stats, part of pg_monitor).", mi.Description())
 						assert.Equal(t, "1", mi.Unit())
 						dp := mi.Gauge().DataPoints().At(0)
 						assert.Equal(t, start, dp.StartTimestamp())

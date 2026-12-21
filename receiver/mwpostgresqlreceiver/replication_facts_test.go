@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/pdata/pmetric"
@@ -93,7 +94,7 @@ func collectPoints(m pmetric.Metrics) map[string][]point {
 func TestReplicationFactsStandby(t *testing.T) {
 	c := &factsClient{
 		countingClient: newCountingClient(),
-		state:          &replicaState{source: "orders-primary:5432", streaming: true, lagSeconds: 2.5, hasLag: true, plannedDelayS: 3600},
+		state:          &replicaState{source: "orders-primary:5432", streaming: true, hasStreaming: true, lagSeconds: 2.5, hasLag: true, plannedDelayS: 3600},
 		slots: []replicationSlot{
 			{name: "orders_slot", slotType: "physical", active: false, retainedBytes: 16 << 20},
 			{name: "bad_type", slotType: "weird", retainedBytes: 1},
@@ -128,7 +129,7 @@ func TestReplicationFactsPrimaryEmitsNoReplicaMetrics(t *testing.T) {
 }
 
 func TestReplicationFactsStandbyWithoutPrimary(t *testing.T) {
-	c := &factsClient{countingClient: newCountingClient(), state: &replicaState{source: "gone:5432", lagSeconds: 40, hasLag: true}}
+	c := &factsClient{countingClient: newCountingClient(), state: &replicaState{source: "gone:5432", hasStreaming: true, lagSeconds: 40, hasLag: true}}
 	got := scrapeFacts(t, c, nil)
 	assert.Equal(t, 0.0, got["postgresql.replica.streaming"][0].value)
 	assert.Equal(t, 40.0, got["postgresql.replica.lag"][0].value)
@@ -159,8 +160,46 @@ func TestPrimaryConninfoSource(t *testing.T) {
 }
 
 func TestReplicationFactsUnknownSourceIsLeftOut(t *testing.T) {
-	c := &factsClient{countingClient: newCountingClient(), state: &replicaState{streaming: false, lagSeconds: 5, hasLag: true}}
+	c := &factsClient{countingClient: newCountingClient(), state: &replicaState{hasStreaming: true, lagSeconds: 5, hasLag: true}}
 	got := scrapeFacts(t, c, nil)
 	assert.Equal(t, []point{{attrs: map[string]any{}, value: 5}}, got["postgresql.replica.lag"])
 	assert.Equal(t, []point{{attrs: map[string]any{}, value: 0}}, got["postgresql.replica.streaming"])
+}
+
+// A role without pg_read_all_stats sees only the pid in pg_stat_wal_receiver; the status is then
+// unknown and must not be reported as "not streaming".
+func TestReplicaStateStreaming(t *testing.T) {
+	for _, tc := range []struct {
+		desc                     string
+		hasReceiver              bool
+		status                   any
+		wantKnown, wantStreaming bool
+	}{
+		{desc: "status hidden from the role", hasReceiver: true, status: nil},
+		{desc: "streaming", hasReceiver: true, status: "streaming", wantKnown: true, wantStreaming: true},
+		{desc: "receiver waiting", hasReceiver: true, status: "waiting", wantKnown: true},
+		{desc: "no receiver", status: nil, wantKnown: true},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			require.NoError(t, err)
+			t.Cleanup(func() { db.Close() })
+			mock.ExpectQuery("pg_stat_wal_receiver").WillReturnRows(sqlmock.NewRows([]string{
+				"in_recovery", "has_receiver", "status", "sender_host", "sender_port", "caught_up", "since_replay", "planned_delay", "conninfo",
+			}).AddRow(true, tc.hasReceiver, tc.status, "", 0, false, nil, 0.0, ""))
+			client := &postgreSQLClient{client: WrapDBWithIgnore(db), closeFn: func() error { return nil }}
+
+			state, err := client.getReplicaState(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantKnown, state.hasStreaming)
+			assert.Equal(t, tc.wantStreaming, state.streaming)
+		})
+	}
+}
+
+func TestReplicationFactsUnknownStreamingIsLeftOut(t *testing.T) {
+	c := &factsClient{countingClient: newCountingClient(), state: &replicaState{source: "orders-primary:5432", lagSeconds: 1, hasLag: true}}
+	got := scrapeFacts(t, c, nil)
+	assert.Empty(t, got["postgresql.replica.streaming"])
+	assert.Equal(t, 1.0, got["postgresql.replica.lag"][0].value)
 }

@@ -888,7 +888,7 @@ metrics:
     unit: s
   postgresql.replica.streaming:
     attributes: [postgresql.replication.source]
-    description: 1 when the WAL receiver of a standby streams from its primary, else 0. Only on a server in recovery.
+    description: 1 when the WAL receiver of a standby streams from its primary, else 0. Only on a server in recovery, and left out when the role cannot read the receiver status (pg_read_all_stats, part of pg_monitor).
     stability: development
     enabled: true
     gauge:

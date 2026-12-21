@@ -20,6 +20,10 @@ subtext: |
   (standbys only, with the `postgresql.replication.source` host:port read from `primary_conninfo`), `postgresql.replication.slot.retained`
   (per slot, with its name, type and whether it is active) and `postgresql.transaction_id.age` (`age(datfrozenxid)` of every database,
   templates included). Each group is one catalog query on the maintenance connection, skipped when its metrics are off.
+  `postgresql.replica.streaming` is left out when the role cannot read the WAL receiver status (`pg_read_all_stats`, part of
+  `pg_monitor`), rather than reported as 0.
+  `postgresql.transactions.duration.max` and `.sum` now also count sessions idle in a transaction, which hold locks and stop
+  vacuum like running ones, so one transaction left open raises the max.
   Query samples of sessions that are blocked or idle in a transaction are now sent on every scrape, not only when first seen,
   so how long they hold others up stays visible.
 
