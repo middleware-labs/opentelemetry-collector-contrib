@@ -84,7 +84,7 @@ One log record per merged flow:
 
 | Attribute | Type | Description |
 | --- | --- | --- |
-| `source.address`, `destination.address` | string | IP addresses |
+| `source.address`, `destination.address` | string | IP addresses. Left out when the record has none (never `""`). |
 | `source.port`, `destination.port` | string | Port number, `*` when rolled up (Datadog's format) |
 | `network.transport` | string | `tcp`, `udp`, `icmp`, ... |
 | `network.type` | string | `ipv4`, `ipv6` |
@@ -94,16 +94,16 @@ One log record per merged flow:
 | `flow.direction` | string | `ingress` or `egress`, from NetFlow v9 / IPFIX field 61 (flowDirection). Records without it (NetFlow v5, sFlow) are `ingress`, as in the Datadog agent. |
 | `source.reverse_dns_hostname`, `destination.reverse_dns_hostname` | string | PTR name of a private address, with reverse DNS enrichment on and once the lookup has answered |
 | `flow.start`, `flow.end` | int | Unix seconds: earliest start and latest end of the merged records |
-| `flow.exporter.address` | string | Exporter (router) IP |
+| `flow.exporter.address` | string | Exporter (router) IP. Left out when unknown (never `""`). |
 | `flow.namespace` | string | Namespace |
 | `flow.device.id` | string | `<namespace>:<exporter ip>`, the `mwsnmp` device ID |
 | `flow.in_if`, `flow.out_if` | int | Interface indexes (SNMP ifIndex) |
 | `flow.ip_protocol` | int | IP protocol number |
-| `flow.tcp_flags` | string list | Flags seen in the merged records, e.g. `[SYN, ACK]` (`FIN`, `SYN`, `RST`, `PSH`, `ACK`, `URG`). Left out when none. |
+| `flow.tcp_flags` | int | Flags seen in the merged records, OR-ed into one byte: `FIN`=1, `SYN`=2, `RST`=4, `PSH`=8, `ACK`=16, `URG`=32, `ECE`=64, `CWR`=128. `18` is SYN and ACK, `0` none. Bits above the first byte (IPFIX `NS`) are dropped. |
 | `flow.ip_tos` | int | IP ToS |
 | `flow.dscp` | int | DSCP: the top 6 bits of the ToS |
 | `flow.dscp_name` | string | `CS0`, `AF41`, `EF`, ...; `DSCP-<n>` when the code point has no name |
-| `flow.src_mask`, `flow.dst_mask` | string | Network of the address as a CIDR, e.g. `133.153.208.0/20` (Datadog's format) |
+| `flow.src_mask`, `flow.dst_mask` | int | Prefix length of the address's network, e.g. `20` for `133.153.208.0/20`. `0` when the exporter sent none. The backend builds the CIDR from the address and the mask. |
 | `flow.next_hop` | string | Next hop, when set |
 | `source.mac`, `destination.mac` | string | MAC as `aa:bb:cc:dd:ee:ff`, only when the record has one: NetFlow v9 / IPFIX fields 56, 57, 80, 81, or the sFlow Ethernet header (never NetFlow v5). A merged flow keeps the first record's MACs. |
 | `flow.sequence_num` | int | Highest exporter sequence number seen |

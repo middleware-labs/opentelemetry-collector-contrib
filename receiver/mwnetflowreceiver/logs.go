@@ -67,10 +67,15 @@ const (
 
 // buildLogs turns the flows of one flush into log records, one per flow.
 //
-// Values are formatted as in the Datadog agent's payload: ports are strings
-// ("*" when rolled up), start and end are Unix seconds, masks are CIDRs
-// (10.1.0.0/16), TCP flags are names ([SYN ACK]) and flow.type is netflow5,
-// netflow9, ipfix or sflow5.
+// Values are formatted as in the Datadog agent's payload, except masks and TCP
+// flags: ports are strings ("*" when rolled up), start and end are Unix
+// seconds and flow.type is netflow5, netflow9, ipfix or sflow5. Masks are the
+// prefix length (16) and TCP flags the flags byte (0x12 for SYN and ACK), so
+// the backend can store both as UInt8; it builds the prefix from the address
+// and the mask when queried.
+//
+// An address that is missing is left out, never sent as "": the backend stores
+// addresses as IPv6, and an empty string fails the whole insert.
 //
 // Counts are the sampled counts: flow.io.bytes is not multiplied by
 // flow.sampling_rate (0 when the exporter did not announce one). The backend
@@ -97,9 +102,9 @@ func buildLogs(flushTime time.Time, flows []*flowagg.Flow, hostname func(netip.A
 
 		a := r.Attributes()
 		a.EnsureCapacity(24)
-		a.PutStr(attrSourceAddress, addrString(f.SrcAddr))
+		putAddr(a, attrSourceAddress, f.SrcAddr)
 		a.PutStr(attrSourcePort, portString(f.SrcPort))
-		a.PutStr(attrDestinationAddress, addrString(f.DstAddr))
+		putAddr(a, attrDestinationAddress, f.DstAddr)
 		a.PutStr(attrDestinationPort, portString(f.DstPort))
 		a.PutStr(attrNetworkTransport, getTransportName(f.IPProtocol))
 		a.PutStr(attrNetworkType, getEtypeName(f.EtherType))
@@ -113,20 +118,14 @@ func buildLogs(flushTime time.Time, flows []*flowagg.Flow, hostname func(netip.A
 		a.PutInt(attrEnd, int64(f.EndNs/uint64(time.Second)))
 		a.PutInt(attrSequenceNum, int64(f.SequenceNum))
 		a.PutInt(attrIPProtocol, int64(f.IPProtocol))
-		if flags := tcpFlagList(f.TCPFlags); len(flags) > 0 {
-			s := a.PutEmptySlice(attrTCPFlags)
-			s.EnsureCapacity(len(flags))
-			for _, name := range flags {
-				s.AppendEmpty().SetStr(name)
-			}
-		}
+		a.PutInt(attrTCPFlags, int64(f.TCPFlags&0xff))
 		a.PutInt(attrIPTos, int64(f.Tos))
 		a.PutInt(attrDSCP, int64(f.Tos>>2))
 		a.PutStr(attrDSCPName, dscpName(f.Tos))
 		a.PutInt(attrInIf, int64(f.InputInterface))
 		a.PutInt(attrOutIf, int64(f.OutputInterface))
-		a.PutStr(attrSrcMask, cidr(f.SrcAddr, f.SrcMask))
-		a.PutStr(attrDstMask, cidr(f.DstAddr, f.DstMask))
+		a.PutInt(attrSrcMask, int64(f.SrcMask))
+		a.PutInt(attrDstMask, int64(f.DstMask))
 		if f.NextHop.IsValid() && !f.NextHop.IsUnspecified() {
 			a.PutStr(attrNextHop, f.NextHop.String())
 		}
@@ -157,7 +156,7 @@ func buildLogs(flushTime time.Time, flows []*flowagg.Flow, hostname func(netip.A
 		}
 
 		exporter := addrString(f.Exporter)
-		a.PutStr(attrExporterAddress, exporter)
+		putAddr(a, attrExporterAddress, f.Exporter)
 		a.PutStr(attrNamespace, f.Namespace)
 		a.PutStr(attrDeviceID, f.Namespace+":"+exporter)
 	}
@@ -186,6 +185,13 @@ func macString(v uint64) string {
 		b = append(b, hexDigits[o>>4], hexDigits[o&0xf])
 	}
 	return string(b)
+}
+
+// putAddr sets key to the address, or leaves it out when there is none.
+func putAddr(attrs pcommon.Map, key string, a netip.Addr) {
+	if a.IsValid() {
+		attrs.PutStr(key, a.String())
+	}
 }
 
 func addrString(a netip.Addr) string {
