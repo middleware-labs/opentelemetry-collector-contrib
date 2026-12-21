@@ -25,6 +25,7 @@ type v5Record struct {
 	src, dst         [4]byte
 	srcPort, dstPort uint16
 	proto, tcpFlags  uint8
+	srcMask, dstMask uint8 // NetFlow v5 only
 	bytes, packets   uint32
 	inIf, outIf      uint16
 	srcMac, dstMac   [6]byte // NetFlow v9 only
@@ -55,6 +56,8 @@ func netflowV5(seq uint32, samplingInterval uint16, recs ...v5Record) []byte {
 		be.PutUint16(b[o+34:], r.dstPort)
 		b[o+37] = r.tcpFlags
 		b[o+38] = r.proto
+		b[o+44] = r.srcMask
+		b[o+45] = r.dstMask
 	}
 	return b
 }
@@ -167,13 +170,6 @@ func intAttr(t *testing.T, r plog.LogRecord, key string) int64 {
 	return v.Int()
 }
 
-func sliceAttr(t *testing.T, r plog.LogRecord, key string) []any {
-	t.Helper()
-	v, ok := r.Attributes().Get(key)
-	require.True(t, ok, "missing %s", key)
-	return v.Slice().AsRaw()
-}
-
 func strAttr(t *testing.T, r plog.LogRecord, key string) string {
 	t.Helper()
 	v, ok := r.Attributes().Get(key)
@@ -189,7 +185,7 @@ func TestNetFlowV5MergedAndFlushedOnShutdown(t *testing.T) {
 	cfg := testConfig(t)
 	r, sink := startReceiver(t, cfg, true, defaultTick)
 
-	a := v5Record{src: [4]byte{10, 99, 0, 1}, dst: [4]byte{10, 99, 0, 2}, srcPort: 5555, dstPort: 443, proto: 6, tcpFlags: 0x02, bytes: 1000, packets: 10, inIf: 1, outIf: 2}
+	a := v5Record{src: [4]byte{10, 99, 0, 1}, dst: [4]byte{10, 99, 0, 2}, srcPort: 5555, dstPort: 443, proto: 6, tcpFlags: 0x02, srcMask: 24, dstMask: 16, bytes: 1000, packets: 10, inIf: 1, outIf: 2}
 	b := a
 	b.tcpFlags = 0x10
 	other := a
@@ -212,7 +208,9 @@ func TestNetFlowV5MergedAndFlushedOnShutdown(t *testing.T) {
 	assert.Equal(t, int64(3000), intAttr(t, m, "flow.io.bytes"))
 	assert.Equal(t, int64(30), intAttr(t, m, "flow.io.packets"))
 	assert.Equal(t, int64(100), intAttr(t, m, "flow.sampling_rate"))
-	assert.Equal(t, []any{"SYN", "ACK"}, sliceAttr(t, m, "flow.tcp_flags"), "0x02 | 0x10, as names")
+	assert.Equal(t, int64(0x12), intAttr(t, m, "flow.tcp_flags"), "0x02 | 0x10, as one byte")
+	assert.Equal(t, int64(24), intAttr(t, m, "flow.src_mask"), "the prefix length, not a CIDR")
+	assert.Equal(t, int64(16), intAttr(t, m, "flow.dst_mask"))
 	assert.Equal(t, int64(4), intAttr(t, m, "flow.sequence_num"))
 	assert.Equal(t, int64(6), intAttr(t, m, "flow.ip_protocol"))
 	assert.Equal(t, "tcp", strAttr(t, m, "network.transport"))

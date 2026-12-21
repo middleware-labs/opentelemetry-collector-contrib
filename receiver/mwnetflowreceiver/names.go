@@ -4,7 +4,6 @@
 package mwnetflowreceiver // import "github.com/open-telemetry/opentelemetry-collector-contrib/receiver/mwnetflowreceiver"
 
 import (
-	"net/netip"
 	"strconv"
 
 	"github.com/open-telemetry/opentelemetry-collector-contrib/receiver/mwnetflowreceiver/internal/flowagg"
@@ -197,9 +196,6 @@ var (
 		28: "AF32", 30: "AF33", 32: "CS4", 34: "AF41", 36: "AF42", 38: "AF43",
 		40: "CS5", 44: "VOICE-ADMIT", 45: "NQB", 46: "EF", 48: "CS6", 56: "CS7",
 	}
-
-	// tcpFlagNames are in bit order, as the Datadog agent lists them.
-	tcpFlagNames = []string{"FIN", "SYN", "RST", "PSH", "ACK", "URG"}
 )
 
 func getEtypeName(etype uint32) string {
@@ -225,18 +221,6 @@ func dscpName(tos uint32) string {
 	return "DSCP-" + strconv.FormatUint(uint64(tos>>2), 10)
 }
 
-// tcpFlagList names the flags set in a TCP flags byte (FIN to URG), e.g. 0x12
-// is [SYN ACK].
-func tcpFlagList(flags uint32) []string {
-	var out []string
-	for i, name := range tcpFlagNames {
-		if flags&(1<<i) != 0 {
-			out = append(out, name)
-		}
-	}
-	return out
-}
-
 // portString formats a port as the Datadog agent does: "*" for a rolled-up
 // (ephemeral) port.
 func portString(port int32) string {
@@ -244,18 +228,6 @@ func portString(port int32) string {
 		return "*"
 	}
 	return strconv.Itoa(int(port))
-}
-
-// cidr is the network of an address and prefix length, as the Datadog agent
-// formats masks: 10.1.2.3 with 16 is 10.1.0.0/16. Without a usable address it
-// is only /<length>.
-func cidr(a netip.Addr, bits uint32) string {
-	if a.IsValid() && int(bits) <= a.BitLen() {
-		if p, err := a.Prefix(int(bits)); err == nil {
-			return p.String()
-		}
-	}
-	return "/" + strconv.FormatUint(uint64(bits), 10)
 }
 
 func getFlowTypeName(flowType int32) string {
