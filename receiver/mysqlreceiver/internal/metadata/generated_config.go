@@ -406,6 +406,26 @@ func (ms *MysqlConnectionErrorsMetricConfig) Validate() error {
 	return nil
 }
 
+// MysqlConnectionMaxMetricConfig provides config for the mysql.connection.max metric.
+type MysqlConnectionMaxMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+}
+
+func (ms *MysqlConnectionMaxMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
 // MysqlDoubleWritesMetricAttributeKey specifies the key of an attribute for the mysql.double_writes metric.
 type MysqlDoubleWritesMetricAttributeKey string
 
@@ -669,6 +689,26 @@ func (ms *MysqlInnodbDataFileIoMetricConfig) Validate() error {
 		return fmt.Errorf("invalid aggregation strategy %q, valid strategies: [%s, %s, %s, %s]", ms.AggregationStrategy, AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax)
 	}
 
+	return nil
+}
+
+// MysqlInnodbDeadlocksMetricConfig provides config for the mysql.innodb.deadlocks metric.
+type MysqlInnodbDeadlocksMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+}
+
+func (ms *MysqlInnodbDeadlocksMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
 	return nil
 }
 
@@ -1632,8 +1672,9 @@ func (ms *MysqlReplicaTempTableOpenMetricConfig) Unmarshal(parser *confmap.Conf)
 type MysqlReplicaThreadRunningMetricAttributeKey string
 
 const (
-	MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaThreadType  MysqlReplicaThreadRunningMetricAttributeKey = "mysql.replica.thread.type"
-	MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaChannelName MysqlReplicaThreadRunningMetricAttributeKey = "mysql.replica.channel.name"
+	MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaThreadType    MysqlReplicaThreadRunningMetricAttributeKey = "mysql.replica.thread.type"
+	MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaChannelName   MysqlReplicaThreadRunningMetricAttributeKey = "mysql.replica.channel.name"
+	MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaSourceAddress MysqlReplicaThreadRunningMetricAttributeKey = "mysql.replica.source.address"
 )
 
 // MysqlReplicaThreadRunningMetricConfig provides config for the mysql.replica.thread.running metric.
@@ -1662,9 +1703,9 @@ func (ms *MysqlReplicaThreadRunningMetricConfig) Unmarshal(parser *confmap.Conf)
 func (ms *MysqlReplicaThreadRunningMetricConfig) Validate() error {
 	for _, val := range ms.EnabledAttributes {
 		switch val {
-		case MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaThreadType, MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaChannelName:
+		case MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaThreadType, MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaChannelName, MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaSourceAddress:
 		default:
-			return fmt.Errorf("metric mysql.replica.thread.running doesn't have an attribute %v, valid attributes: [mysql.replica.thread.type, mysql.replica.channel.name]", val)
+			return fmt.Errorf("metric mysql.replica.thread.running doesn't have an attribute %v, valid attributes: [mysql.replica.thread.type, mysql.replica.channel.name, mysql.replica.source.address]", val)
 		}
 	}
 
@@ -2796,12 +2837,14 @@ type MetricsConfig struct {
 	MysqlCommands                           MysqlCommandsMetricConfig                           `mapstructure:"mysql.commands"`
 	MysqlConnectionCount                    MysqlConnectionCountMetricConfig                    `mapstructure:"mysql.connection.count"`
 	MysqlConnectionErrors                   MysqlConnectionErrorsMetricConfig                   `mapstructure:"mysql.connection.errors"`
+	MysqlConnectionMax                      MysqlConnectionMaxMetricConfig                      `mapstructure:"mysql.connection.max"`
 	MysqlDoubleWrites                       MysqlDoubleWritesMetricConfig                       `mapstructure:"mysql.double_writes"`
 	MysqlFileOpen                           MysqlFileOpenMetricConfig                           `mapstructure:"mysql.file.open"`
 	MysqlHandlers                           MysqlHandlersMetricConfig                           `mapstructure:"mysql.handlers"`
 	MysqlIndexIoWaitCount                   MysqlIndexIoWaitCountMetricConfig                   `mapstructure:"mysql.index.io.wait.count"`
 	MysqlIndexIoWaitTime                    MysqlIndexIoWaitTimeMetricConfig                    `mapstructure:"mysql.index.io.wait.time"`
 	MysqlInnodbDataFileIo                   MysqlInnodbDataFileIoMetricConfig                   `mapstructure:"mysql.innodb.data_file.io"`
+	MysqlInnodbDeadlocks                    MysqlInnodbDeadlocksMetricConfig                    `mapstructure:"mysql.innodb.deadlocks"`
 	MysqlInnodbHistoryListLength            MysqlInnodbHistoryListLengthMetricConfig            `mapstructure:"mysql.innodb.history_list.length"`
 	MysqlInnodbOperationPending             MysqlInnodbOperationPendingMetricConfig             `mapstructure:"mysql.innodb.operation.pending"`
 	MysqlInnodbRedoLogCheckpointAge         MysqlInnodbRedoLogCheckpointAgeMetricConfig         `mapstructure:"mysql.innodb.redo_log.checkpoint.age"`
@@ -2908,6 +2951,9 @@ func DefaultMetricsConfig() MetricsConfig {
 			AggregationStrategy: AggregationStrategySum,
 			EnabledAttributes:   []MysqlConnectionErrorsMetricAttributeKey{MysqlConnectionErrorsMetricAttributeKeyConnectionError},
 		},
+		MysqlConnectionMax: MysqlConnectionMaxMetricConfig{
+			Enabled: false,
+		},
 		MysqlDoubleWrites: MysqlDoubleWritesMetricConfig{
 			Enabled:             true,
 			AggregationStrategy: AggregationStrategySum,
@@ -2935,6 +2981,9 @@ func DefaultMetricsConfig() MetricsConfig {
 			Enabled:             false,
 			AggregationStrategy: AggregationStrategySum,
 			EnabledAttributes:   []MysqlInnodbDataFileIoMetricAttributeKey{MysqlInnodbDataFileIoMetricAttributeKeyDiskIoDirection},
+		},
+		MysqlInnodbDeadlocks: MysqlInnodbDeadlocksMetricConfig{
+			Enabled: false,
 		},
 		MysqlInnodbHistoryListLength: MysqlInnodbHistoryListLengthMetricConfig{
 			Enabled: false,
@@ -3056,7 +3105,7 @@ func DefaultMetricsConfig() MetricsConfig {
 		MysqlReplicaThreadRunning: MysqlReplicaThreadRunningMetricConfig{
 			Enabled:             false,
 			AggregationStrategy: AggregationStrategyAvg,
-			EnabledAttributes:   []MysqlReplicaThreadRunningMetricAttributeKey{MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaThreadType, MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaChannelName},
+			EnabledAttributes:   []MysqlReplicaThreadRunningMetricAttributeKey{MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaThreadType, MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaChannelName, MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaSourceAddress},
 		},
 		MysqlReplicaTimeBehindSource: MysqlReplicaTimeBehindSourceMetricConfig{
 			Enabled: false,

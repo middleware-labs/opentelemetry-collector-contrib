@@ -1224,6 +1224,9 @@ var MetricsInfo = metricsInfo{
 		Name:       "mysql.connection.errors",
 		Attributes: []string{"connection_error"},
 	},
+	MysqlConnectionMax: metricInfo{
+		Name: "mysql.connection.max",
+	},
 	MysqlDoubleWrites: metricInfo{
 		Name:       "mysql.double_writes",
 		Attributes: []string{"double_writes"},
@@ -1246,6 +1249,9 @@ var MetricsInfo = metricsInfo{
 	MysqlInnodbDataFileIo: metricInfo{
 		Name:       "mysql.innodb.data_file.io",
 		Attributes: []string{"disk.io.direction"},
+	},
+	MysqlInnodbDeadlocks: metricInfo{
+		Name: "mysql.innodb.deadlocks",
 	},
 	MysqlInnodbHistoryListLength: metricInfo{
 		Name: "mysql.innodb.history_list.length",
@@ -1354,7 +1360,7 @@ var MetricsInfo = metricsInfo{
 	},
 	MysqlReplicaThreadRunning: metricInfo{
 		Name:       "mysql.replica.thread.running",
-		Attributes: []string{"mysql.replica.thread.type", "mysql.replica.channel.name"},
+		Attributes: []string{"mysql.replica.thread.type", "mysql.replica.channel.name", "mysql.replica.source.address"},
 	},
 	MysqlReplicaTimeBehindSource: metricInfo{
 		Name: "mysql.replica.time_behind_source",
@@ -1467,12 +1473,14 @@ type metricsInfo struct {
 	MysqlCommands                           metricInfo
 	MysqlConnectionCount                    metricInfo
 	MysqlConnectionErrors                   metricInfo
+	MysqlConnectionMax                      metricInfo
 	MysqlDoubleWrites                       metricInfo
 	MysqlFileOpen                           metricInfo
 	MysqlHandlers                           metricInfo
 	MysqlIndexIoWaitCount                   metricInfo
 	MysqlIndexIoWaitTime                    metricInfo
 	MysqlInnodbDataFileIo                   metricInfo
+	MysqlInnodbDeadlocks                    metricInfo
 	MysqlInnodbHistoryListLength            metricInfo
 	MysqlInnodbOperationPending             metricInfo
 	MysqlInnodbRedoLogCheckpointAge         metricInfo
@@ -2345,6 +2353,56 @@ func newMetricMysqlConnectionErrors(cfg MysqlConnectionErrorsMetricConfig) metri
 	return m
 }
 
+type metricMysqlConnectionMax struct {
+	data     pmetric.Metric                 // data buffer for generated metric.
+	config   MysqlConnectionMaxMetricConfig // metric config provided by user.
+	capacity int                            // max observed number of data points added to the metric.
+}
+
+// init fills mysql.connection.max metric with initial data.
+func (m *metricMysqlConnectionMax) init() {
+	m.data.SetName("mysql.connection.max")
+	m.data.SetDescription("The configured maximum number of simultaneous client connections (max_connections).")
+	m.data.SetUnit("{connection}")
+	m.data.SetEmptyGauge()
+}
+
+func (m *metricMysqlConnectionMax) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val int64) {
+	if !m.config.Enabled {
+		return
+	}
+	dp := m.data.Gauge().DataPoints().AppendEmpty()
+	dp.SetStartTimestamp(start)
+	dp.SetTimestamp(ts)
+	dp.SetIntValue(val)
+}
+
+// updateCapacity saves max length of data point slices that will be used for the slice capacity.
+func (m *metricMysqlConnectionMax) updateCapacity() {
+	if m.data.Gauge().DataPoints().Len() > m.capacity {
+		m.capacity = m.data.Gauge().DataPoints().Len()
+	}
+}
+
+// emit appends recorded metric data to a metrics slice and prepares it for recording another set of data points.
+func (m *metricMysqlConnectionMax) emit(metrics pmetric.MetricSlice) {
+	if m.config.Enabled && m.data.Gauge().DataPoints().Len() > 0 {
+		m.updateCapacity()
+		m.data.MoveTo(metrics.AppendEmpty())
+		m.init()
+	}
+}
+
+func newMetricMysqlConnectionMax(cfg MysqlConnectionMaxMetricConfig) metricMysqlConnectionMax {
+	m := metricMysqlConnectionMax{config: cfg}
+
+	if cfg.Enabled {
+		m.data = pmetric.NewMetric()
+		m.init()
+	}
+	return m
+}
+
 type metricMysqlDoubleWrites struct {
 	data          pmetric.Metric                // data buffer for generated metric.
 	config        MysqlDoubleWritesMetricConfig // metric config provided by user.
@@ -2870,6 +2928,58 @@ func (m *metricMysqlInnodbDataFileIo) emit(metrics pmetric.MetricSlice) {
 
 func newMetricMysqlInnodbDataFileIo(cfg MysqlInnodbDataFileIoMetricConfig) metricMysqlInnodbDataFileIo {
 	m := metricMysqlInnodbDataFileIo{config: cfg}
+
+	if cfg.Enabled {
+		m.data = pmetric.NewMetric()
+		m.init()
+	}
+	return m
+}
+
+type metricMysqlInnodbDeadlocks struct {
+	data     pmetric.Metric                   // data buffer for generated metric.
+	config   MysqlInnodbDeadlocksMetricConfig // metric config provided by user.
+	capacity int                              // max observed number of data points added to the metric.
+}
+
+// init fills mysql.innodb.deadlocks metric with initial data.
+func (m *metricMysqlInnodbDeadlocks) init() {
+	m.data.SetName("mysql.innodb.deadlocks")
+	m.data.SetDescription("The number of InnoDB deadlocks.")
+	m.data.SetUnit("{deadlock}")
+	m.data.SetEmptySum()
+	m.data.Sum().SetIsMonotonic(true)
+	m.data.Sum().SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+}
+
+func (m *metricMysqlInnodbDeadlocks) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val int64) {
+	if !m.config.Enabled {
+		return
+	}
+	dp := m.data.Sum().DataPoints().AppendEmpty()
+	dp.SetStartTimestamp(start)
+	dp.SetTimestamp(ts)
+	dp.SetIntValue(val)
+}
+
+// updateCapacity saves max length of data point slices that will be used for the slice capacity.
+func (m *metricMysqlInnodbDeadlocks) updateCapacity() {
+	if m.data.Sum().DataPoints().Len() > m.capacity {
+		m.capacity = m.data.Sum().DataPoints().Len()
+	}
+}
+
+// emit appends recorded metric data to a metrics slice and prepares it for recording another set of data points.
+func (m *metricMysqlInnodbDeadlocks) emit(metrics pmetric.MetricSlice) {
+	if m.config.Enabled && m.data.Sum().DataPoints().Len() > 0 {
+		m.updateCapacity()
+		m.data.MoveTo(metrics.AppendEmpty())
+		m.init()
+	}
+}
+
+func newMetricMysqlInnodbDeadlocks(cfg MysqlInnodbDeadlocksMetricConfig) metricMysqlInnodbDeadlocks {
+	m := metricMysqlInnodbDeadlocks{config: cfg}
 
 	if cfg.Enabled {
 		m.data = pmetric.NewMetric()
@@ -4977,7 +5087,7 @@ func (m *metricMysqlReplicaThreadRunning) init() {
 	m.dpIndex = make(map[uint64]int, m.capacity)
 }
 
-func (m *metricMysqlReplicaThreadRunning) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val int64, mysqlReplicaThreadTypeAttributeValue string, mysqlReplicaChannelNameAttributeValue string) {
+func (m *metricMysqlReplicaThreadRunning) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val int64, mysqlReplicaThreadTypeAttributeValue string, mysqlReplicaChannelNameAttributeValue string, mysqlReplicaSourceAddressAttributeValue string) {
 	if !m.config.Enabled {
 		return
 	}
@@ -4990,6 +5100,9 @@ func (m *metricMysqlReplicaThreadRunning) recordDataPoint(start pcommon.Timestam
 	}
 	if slices.Contains(m.config.EnabledAttributes, MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaChannelName) {
 		dp.Attributes().PutStr("mysql.replica.channel.name", mysqlReplicaChannelNameAttributeValue)
+	}
+	if slices.Contains(m.config.EnabledAttributes, MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaSourceAddress) {
+		dp.Attributes().PutStr("mysql.replica.source.address", mysqlReplicaSourceAddressAttributeValue)
 	}
 
 	var s string
@@ -7313,12 +7426,14 @@ type MetricsBuilder struct {
 	metricMysqlCommands                           metricMysqlCommands
 	metricMysqlConnectionCount                    metricMysqlConnectionCount
 	metricMysqlConnectionErrors                   metricMysqlConnectionErrors
+	metricMysqlConnectionMax                      metricMysqlConnectionMax
 	metricMysqlDoubleWrites                       metricMysqlDoubleWrites
 	metricMysqlFileOpen                           metricMysqlFileOpen
 	metricMysqlHandlers                           metricMysqlHandlers
 	metricMysqlIndexIoWaitCount                   metricMysqlIndexIoWaitCount
 	metricMysqlIndexIoWaitTime                    metricMysqlIndexIoWaitTime
 	metricMysqlInnodbDataFileIo                   metricMysqlInnodbDataFileIo
+	metricMysqlInnodbDeadlocks                    metricMysqlInnodbDeadlocks
 	metricMysqlInnodbHistoryListLength            metricMysqlInnodbHistoryListLength
 	metricMysqlInnodbOperationPending             metricMysqlInnodbOperationPending
 	metricMysqlInnodbRedoLogCheckpointAge         metricMysqlInnodbRedoLogCheckpointAge
@@ -7412,12 +7527,14 @@ func NewMetricsBuilder(mbc MetricsBuilderConfig, settings receiver.Settings, opt
 		metricMysqlCommands:                           newMetricMysqlCommands(mbc.Metrics.MysqlCommands),
 		metricMysqlConnectionCount:                    newMetricMysqlConnectionCount(mbc.Metrics.MysqlConnectionCount),
 		metricMysqlConnectionErrors:                   newMetricMysqlConnectionErrors(mbc.Metrics.MysqlConnectionErrors),
+		metricMysqlConnectionMax:                      newMetricMysqlConnectionMax(mbc.Metrics.MysqlConnectionMax),
 		metricMysqlDoubleWrites:                       newMetricMysqlDoubleWrites(mbc.Metrics.MysqlDoubleWrites),
 		metricMysqlFileOpen:                           newMetricMysqlFileOpen(mbc.Metrics.MysqlFileOpen),
 		metricMysqlHandlers:                           newMetricMysqlHandlers(mbc.Metrics.MysqlHandlers),
 		metricMysqlIndexIoWaitCount:                   newMetricMysqlIndexIoWaitCount(mbc.Metrics.MysqlIndexIoWaitCount),
 		metricMysqlIndexIoWaitTime:                    newMetricMysqlIndexIoWaitTime(mbc.Metrics.MysqlIndexIoWaitTime),
 		metricMysqlInnodbDataFileIo:                   newMetricMysqlInnodbDataFileIo(mbc.Metrics.MysqlInnodbDataFileIo),
+		metricMysqlInnodbDeadlocks:                    newMetricMysqlInnodbDeadlocks(mbc.Metrics.MysqlInnodbDeadlocks),
 		metricMysqlInnodbHistoryListLength:            newMetricMysqlInnodbHistoryListLength(mbc.Metrics.MysqlInnodbHistoryListLength),
 		metricMysqlInnodbOperationPending:             newMetricMysqlInnodbOperationPending(mbc.Metrics.MysqlInnodbOperationPending),
 		metricMysqlInnodbRedoLogCheckpointAge:         newMetricMysqlInnodbRedoLogCheckpointAge(mbc.Metrics.MysqlInnodbRedoLogCheckpointAge),
@@ -7606,12 +7723,14 @@ func (mb *MetricsBuilder) EmitForResource(options ...ResourceMetricsOption) {
 	mb.metricMysqlCommands.emit(ils.Metrics())
 	mb.metricMysqlConnectionCount.emit(ils.Metrics())
 	mb.metricMysqlConnectionErrors.emit(ils.Metrics())
+	mb.metricMysqlConnectionMax.emit(ils.Metrics())
 	mb.metricMysqlDoubleWrites.emit(ils.Metrics())
 	mb.metricMysqlFileOpen.emit(ils.Metrics())
 	mb.metricMysqlHandlers.emit(ils.Metrics())
 	mb.metricMysqlIndexIoWaitCount.emit(ils.Metrics())
 	mb.metricMysqlIndexIoWaitTime.emit(ils.Metrics())
 	mb.metricMysqlInnodbDataFileIo.emit(ils.Metrics())
+	mb.metricMysqlInnodbDeadlocks.emit(ils.Metrics())
 	mb.metricMysqlInnodbHistoryListLength.emit(ils.Metrics())
 	mb.metricMysqlInnodbOperationPending.emit(ils.Metrics())
 	mb.metricMysqlInnodbRedoLogCheckpointAge.emit(ils.Metrics())
@@ -7791,6 +7910,11 @@ func (mb *MetricsBuilder) RecordMysqlConnectionErrorsDataPoint(ts pcommon.Timest
 	return nil
 }
 
+// RecordMysqlConnectionMaxDataPoint adds a data point to mysql.connection.max metric.
+func (mb *MetricsBuilder) RecordMysqlConnectionMaxDataPoint(ts pcommon.Timestamp, val int64) {
+	mb.metricMysqlConnectionMax.recordDataPoint(mb.startTime, ts, val)
+}
+
 // RecordMysqlDoubleWritesDataPoint adds a data point to mysql.double_writes metric.
 func (mb *MetricsBuilder) RecordMysqlDoubleWritesDataPoint(ts pcommon.Timestamp, inputVal string, doubleWritesAttributeValue AttributeDoubleWrites) error {
 	val, err := strconv.ParseInt(inputVal, 10, 64)
@@ -7839,6 +7963,11 @@ func (mb *MetricsBuilder) RecordMysqlInnodbDataFileIoDataPoint(ts pcommon.Timest
 	}
 	mb.metricMysqlInnodbDataFileIo.recordDataPoint(mb.startTime, ts, val, diskIoDirectionAttributeValue.String())
 	return nil
+}
+
+// RecordMysqlInnodbDeadlocksDataPoint adds a data point to mysql.innodb.deadlocks metric.
+func (mb *MetricsBuilder) RecordMysqlInnodbDeadlocksDataPoint(ts pcommon.Timestamp, val int64) {
+	mb.metricMysqlInnodbDeadlocks.recordDataPoint(mb.startTime, ts, val)
 }
 
 // RecordMysqlInnodbHistoryListLengthDataPoint adds a data point to mysql.innodb.history_list.length metric.
@@ -8097,8 +8226,8 @@ func (mb *MetricsBuilder) RecordMysqlReplicaTempTableOpenDataPoint(ts pcommon.Ti
 }
 
 // RecordMysqlReplicaThreadRunningDataPoint adds a data point to mysql.replica.thread.running metric.
-func (mb *MetricsBuilder) RecordMysqlReplicaThreadRunningDataPoint(ts pcommon.Timestamp, val int64, mysqlReplicaThreadTypeAttributeValue AttributeMysqlReplicaThreadType, mysqlReplicaChannelNameAttributeValue string) {
-	mb.metricMysqlReplicaThreadRunning.recordDataPoint(mb.startTime, ts, val, mysqlReplicaThreadTypeAttributeValue.String(), mysqlReplicaChannelNameAttributeValue)
+func (mb *MetricsBuilder) RecordMysqlReplicaThreadRunningDataPoint(ts pcommon.Timestamp, val int64, mysqlReplicaThreadTypeAttributeValue AttributeMysqlReplicaThreadType, mysqlReplicaChannelNameAttributeValue string, mysqlReplicaSourceAddressAttributeValue string) {
+	mb.metricMysqlReplicaThreadRunning.recordDataPoint(mb.startTime, ts, val, mysqlReplicaThreadTypeAttributeValue.String(), mysqlReplicaChannelNameAttributeValue, mysqlReplicaSourceAddressAttributeValue)
 }
 
 // RecordMysqlReplicaTimeBehindSourceDataPoint adds a data point to mysql.replica.time_behind_source metric.

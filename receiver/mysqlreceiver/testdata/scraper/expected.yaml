@@ -1089,6 +1089,9 @@ resourceMetrics:
                     - key: mysql.replica.channel.name
                       value:
                         stringValue: "y"
+                    - key: mysql.replica.source.address
+                      value:
+                        stringValue: mysql-master:3306
                   startTimeUnixNano: "1000000"
                   timeUnixNano: "2000000"
                 - asInt: "1"
@@ -1099,6 +1102,9 @@ resourceMetrics:
                     - key: mysql.replica.channel.name
                       value:
                         stringValue: "y"
+                    - key: mysql.replica.source.address
+                      value:
+                        stringValue: mysql-master:3306
                   startTimeUnixNano: "1000000"
                   timeUnixNano: "2000000"
             name: mysql.replica.thread.running

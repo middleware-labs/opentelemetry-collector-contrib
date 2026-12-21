@@ -248,6 +248,10 @@ attributes:
     description: The replication channel name.
     type: string
     requirement_level: recommended
+  mysql.replica.source.address:
+    description: The source the replica replicates from, as host:port.
+    type: string
+    requirement_level: recommended
   mysql.replica.thread.type:
     description: The replica thread type.
     type: string
@@ -544,6 +548,13 @@ metrics:
       monotonic: true
       aggregation_temporality: cumulative
     attributes: [connection_error]
+  mysql.connection.max:
+    enabled: false
+    description: The configured maximum number of simultaneous client connections (max_connections).
+    stability: development
+    unit: "{connection}"
+    gauge:
+      value_type: int
   mysql.double_writes:
     enabled: true
     description: The number of writes to the InnoDB doublewrite buffer.
@@ -606,6 +617,15 @@ metrics:
       monotonic: true
       aggregation_temporality: cumulative
     attributes: [disk.io.direction]
+  mysql.innodb.deadlocks:
+    enabled: false
+    description: The number of InnoDB deadlocks.
+    stability: development
+    unit: "{deadlock}"
+    sum:
+      value_type: int
+      monotonic: true
+      aggregation_temporality: cumulative
   mysql.innodb.history_list.length:
     enabled: false
     description: The length of the InnoDB history list.
@@ -910,7 +930,7 @@ metrics:
     unit: "1"
     gauge:
       value_type: int
-    attributes: [mysql.replica.thread.type, mysql.replica.channel.name]
+    attributes: [mysql.replica.thread.type, mysql.replica.channel.name, mysql.replica.source.address]
   mysql.replica.time_behind_source:
     enabled: false
     description: This field is an indication of how “late” the replica is.

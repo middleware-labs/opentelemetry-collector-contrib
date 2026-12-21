@@ -416,6 +416,14 @@ Errors that occur during the client connection process.
 | ---- | ----------- | ------ | ----------------- | ------------------- |
 | error | The connection error type. | Str: ``accept``, ``internal``, ``max_connections``, ``peer_address``, ``select``, ``tcpwrap``, ``aborted``, ``aborted_clients``, ``locked`` | Recommended | - |
 
+### mysql.connection.max
+
+The configured maximum number of simultaneous client connections (max_connections).
+
+| Unit | Metric Type | Value Type | Stability |
+| ---- | ----------- | ---------- | --------- |
+| {connection} | Gauge | Int | Development |
+
 ### mysql.file.open
 
 The number of currently open files.
@@ -437,6 +445,14 @@ The total bytes read from and written to InnoDB data files.
 | Name | Description | Values | Requirement Level | Semantic Convention |
 | ---- | ----------- | ------ | ----------------- | ------------------- |
 | disk.io.direction | The disk IO operation direction. | Str: ``read``, ``write`` | Recommended | - |
+
+### mysql.innodb.deadlocks
+
+The number of InnoDB deadlocks.
+
+| Unit | Metric Type | Value Type | Aggregation Temporality | Monotonic | Stability |
+| ---- | ----------- | ---------- | ----------------------- | --------- | --------- |
+| {deadlock} | Sum | Int | Cumulative | true | Development |
 
 ### mysql.innodb.history_list.length
 
@@ -686,6 +702,7 @@ If the thread type or channel name attributes are disabled or dropped, configure
 | ---- | ----------- | ------ | ----------------- | ------------------- |
 | mysql.replica.thread.type | The replica thread type. | Str: ``io``, ``sql`` | Recommended | - |
 | mysql.replica.channel.name | The replication channel name. | Any Str | Recommended | - |
+| mysql.replica.source.address | The source the replica replicates from, as host:port. | Any Str | Recommended | - |
 
 ### mysql.replica.time_behind_source
 

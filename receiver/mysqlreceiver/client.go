@@ -196,6 +196,8 @@ type client interface {
 	getIndexIoWaitsStats() ([]indexIoWaitsStats, error)
 	getStatementEventsStats() ([]statementEventStats, error)
 	getTableLockWaitEventStats() ([]tableLockWaitEventStats, error)
+	getMaxConnections() (int64, error)
+	getInnodbDeadlocks() (int64, bool, error)
 	// supportsReplicaStatus controls whether SHOW REPLICA STATUS or the
 	// deprecated SHOW SLAVE STATUS is used.
 	getReplicaStatusStats(supportsReplicaStatus bool) ([]replicaStatusStats, error)
@@ -606,6 +608,32 @@ func (c *mySQLClient) getActiveSessionCount() (int64, error) {
 	var activeSessionCount int64
 	err := c.client.QueryRow(q).Scan(&activeSessionCount)
 	return activeSessionCount, err
+}
+
+// getMaxConnections reads the max_connections variable.
+func (c *mySQLClient) getMaxConnections() (int64, error) {
+	var maxConnections int64
+	err := c.client.QueryRow("/* otel-collector-ignore */ SELECT @@GLOBAL.max_connections").Scan(&maxConnections)
+	return maxConnections, err
+}
+
+// getInnodbDeadlocks reads the lock_deadlocks counter. It is a query of its own so that a server
+// without the counter cannot fail the transaction stats. The bool is false when the counter is not
+// readable: it is switched off (a value then would be 0 and claim there were no deadlocks) or absent.
+func (c *mySQLClient) getInnodbDeadlocks() (int64, bool, error) {
+	var count sql.NullInt64
+	var status sql.NullString
+	err := c.client.QueryRow("/* otel-collector-ignore */ SELECT count, status FROM information_schema.innodb_metrics WHERE name = 'lock_deadlocks'").Scan(&count, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	if !strings.EqualFold(status.String, "enabled") || !count.Valid {
+		return 0, false, nil
+	}
+	return count.Int64, true, nil
 }
 
 // getInnodbTransactionStats queries the db for InnoDB transaction metrics.

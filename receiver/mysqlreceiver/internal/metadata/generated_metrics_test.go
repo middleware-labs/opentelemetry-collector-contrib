@@ -192,6 +192,9 @@ func TestMetricsBuilder(t *testing.T) {
 				mb.RecordMysqlConnectionErrorsDataPoint(ts+1, "3", AttributeConnectionErrorInternal)
 				assert.Equal(t, 2, mb.metricMysqlConnectionErrors.data.Sum().DataPoints().Len())
 			}
+
+			allMetricsCount++
+			mb.RecordMysqlConnectionMaxDataPoint(ts, 1)
 			defaultMetricsCount++
 			allMetricsCount++
 			mb.RecordMysqlDoubleWritesDataPoint(ts, "1", AttributeDoubleWritesPagesWritten)
@@ -240,6 +243,9 @@ func TestMetricsBuilder(t *testing.T) {
 				mb.RecordMysqlInnodbDataFileIoDataPoint(ts+1, "3", AttributeDiskIoDirectionWrite)
 				assert.Equal(t, 2, mb.metricMysqlInnodbDataFileIo.data.Sum().DataPoints().Len())
 			}
+
+			allMetricsCount++
+			mb.RecordMysqlInnodbDeadlocksDataPoint(ts, 1)
 
 			allMetricsCount++
 			mb.RecordMysqlInnodbHistoryListLengthDataPoint(ts, 1)
@@ -407,11 +413,11 @@ func TestMetricsBuilder(t *testing.T) {
 			mb.RecordMysqlReplicaTempTableOpenDataPoint(ts, 1)
 
 			allMetricsCount++
-			mb.RecordMysqlReplicaThreadRunningDataPoint(ts, 1, AttributeMysqlReplicaThreadTypeIo, "mysql.replica.channel.name-val")
+			mb.RecordMysqlReplicaThreadRunningDataPoint(ts, 1, AttributeMysqlReplicaThreadTypeIo, "mysql.replica.channel.name-val", "mysql.replica.source.address-val")
 			if tt.name == "reaggregate_set" {
-				mb.RecordMysqlReplicaThreadRunningDataPoint(ts, 3, AttributeMysqlReplicaThreadTypeSQL, "mysql.replica.channel.name-val-2")
+				mb.RecordMysqlReplicaThreadRunningDataPoint(ts, 3, AttributeMysqlReplicaThreadTypeSQL, "mysql.replica.channel.name-val-2", "mysql.replica.source.address-val-2")
 				// a different timestamp is a different key: must not merge with the above.
-				mb.RecordMysqlReplicaThreadRunningDataPoint(ts+1, 3, AttributeMysqlReplicaThreadTypeSQL, "mysql.replica.channel.name-val-2")
+				mb.RecordMysqlReplicaThreadRunningDataPoint(ts+1, 3, AttributeMysqlReplicaThreadTypeSQL, "mysql.replica.channel.name-val-2", "mysql.replica.source.address-val-2")
 				assert.Equal(t, 2, mb.metricMysqlReplicaThreadRunning.data.Gauge().DataPoints().Len())
 			}
 
@@ -1061,6 +1067,18 @@ func TestMetricsBuilder(t *testing.T) {
 						_, ok := dp.Attributes().Get("error")
 						assert.False(t, ok)
 					}
+				case "mysql.connection.max":
+					assert.False(t, validatedMetrics["mysql.connection.max"], "Found a duplicate in the metrics slice: mysql.connection.max")
+					validatedMetrics["mysql.connection.max"] = true
+					assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+					assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
+					assert.Equal(t, "The configured maximum number of simultaneous client connections (max_connections).", mi.Description())
+					assert.Equal(t, "{connection}", mi.Unit())
+					dp := mi.Gauge().DataPoints().At(0)
+					assert.Equal(t, start, dp.StartTimestamp())
+					assert.Equal(t, ts, dp.Timestamp())
+					assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+					assert.Equal(t, int64(1), dp.IntValue())
 				case "mysql.double_writes":
 					if tt.name != "reaggregate_set" {
 						assert.False(t, validatedMetrics["mysql.double_writes"], "Found a duplicate in the metrics slice: mysql.double_writes")
@@ -1333,6 +1351,20 @@ func TestMetricsBuilder(t *testing.T) {
 						_, ok := dp.Attributes().Get("disk.io.direction")
 						assert.False(t, ok)
 					}
+				case "mysql.innodb.deadlocks":
+					assert.False(t, validatedMetrics["mysql.innodb.deadlocks"], "Found a duplicate in the metrics slice: mysql.innodb.deadlocks")
+					validatedMetrics["mysql.innodb.deadlocks"] = true
+					assert.Equal(t, pmetric.MetricTypeSum, mi.Type())
+					assert.Equal(t, 1, mi.Sum().DataPoints().Len())
+					assert.Equal(t, "The number of InnoDB deadlocks.", mi.Description())
+					assert.Equal(t, "{deadlock}", mi.Unit())
+					assert.True(t, mi.Sum().IsMonotonic())
+					assert.Equal(t, pmetric.AggregationTemporalityCumulative, mi.Sum().AggregationTemporality())
+					dp := mi.Sum().DataPoints().At(0)
+					assert.Equal(t, start, dp.StartTimestamp())
+					assert.Equal(t, ts, dp.Timestamp())
+					assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+					assert.Equal(t, int64(1), dp.IntValue())
 				case "mysql.innodb.history_list.length":
 					assert.False(t, validatedMetrics["mysql.innodb.history_list.length"], "Found a duplicate in the metrics slice: mysql.innodb.history_list.length")
 					validatedMetrics["mysql.innodb.history_list.length"] = true
@@ -2146,6 +2178,9 @@ func TestMetricsBuilder(t *testing.T) {
 						mysqlReplicaChannelNameAttrVal, ok := dp.Attributes().Get("mysql.replica.channel.name")
 						assert.True(t, ok)
 						assert.Equal(t, "mysql.replica.channel.name-val", mysqlReplicaChannelNameAttrVal.Str())
+						mysqlReplicaSourceAddressAttrVal, ok := dp.Attributes().Get("mysql.replica.source.address")
+						assert.True(t, ok)
+						assert.Equal(t, "mysql.replica.source.address-val", mysqlReplicaSourceAddressAttrVal.Str())
 					} else {
 						assert.False(t, validatedMetrics["mysql.replica.thread.running"], "Found a duplicate in the metrics slice: mysql.replica.thread.running")
 						validatedMetrics["mysql.replica.thread.running"] = true
@@ -2172,6 +2207,8 @@ func TestMetricsBuilder(t *testing.T) {
 						_, ok := dp.Attributes().Get("mysql.replica.thread.type")
 						assert.False(t, ok)
 						_, ok = dp.Attributes().Get("mysql.replica.channel.name")
+						assert.False(t, ok)
+						_, ok = dp.Attributes().Get("mysql.replica.source.address")
 						assert.False(t, ok)
 					}
 				case "mysql.replica.time_behind_source":

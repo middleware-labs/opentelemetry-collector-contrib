@@ -1628,6 +1628,13 @@ type mockClient struct {
 	tableLockWaitEventStatsFile  string
 	replicaStatusFile            string
 	replicaStatusStats           []replicaStatusStats
+	maxConnections               int64
+	deadlocks                    int64
+	deadlocksReadable            bool
+	deadlocksErr                 error
+	deadlocksCallCount           int
+	maxConnectionsCallCount      int
+	maxConnectionsErr            error
 	querySamplesFile             string
 	topQueriesFile               string
 	checkDBAvailabilityErr       error
@@ -1943,6 +1950,16 @@ func (c *mockClient) getTableLockWaitEventStats() ([]tableLockWaitEventStats, er
 		stats = append(stats, s)
 	}
 	return stats, nil
+}
+
+func (c *mockClient) getInnodbDeadlocks() (int64, bool, error) {
+	c.deadlocksCallCount++
+	return c.deadlocks, c.deadlocksReadable, c.deadlocksErr
+}
+
+func (c *mockClient) getMaxConnections() (int64, error) {
+	c.maxConnectionsCallCount++
+	return c.maxConnections, c.maxConnectionsErr
 }
 
 func (c *mockClient) getReplicaStatusStats(_ bool) ([]replicaStatusStats, error) {
@@ -3183,6 +3200,18 @@ var queryGuardGroups = []queryGuardGroup{
 		callCount: func(c *mockClient) int { return c.replicaStatusCallCount },
 	},
 	{
+		name:      "innodbDeadlocks",
+		fields:    []string{"MysqlInnodbDeadlocks"},
+		guard:     (*mySQLScraper).innodbDeadlocksMetricsEnabled,
+		callCount: func(c *mockClient) int { return c.deadlocksCallCount },
+	},
+	{
+		name:      "maxConnections",
+		fields:    []string{"MysqlConnectionMax"},
+		guard:     (*mySQLScraper).maxConnectionsMetricsEnabled,
+		callCount: func(c *mockClient) int { return c.maxConnectionsCallCount },
+	},
+	{
 		name:      "innodbStats",
 		fields:    []string{"MysqlBufferPoolLimit"},
 		guard:     (*mySQLScraper).innodbStatsMetricsEnabled,
@@ -3410,4 +3439,96 @@ func TestQueryGuardsCoverEveryMetric(t *testing.T) {
 	}
 	assert.Equal(t, totalFields, len(fieldToGuard)+len(notQueryGated),
 		"every metadata.MetricsConfig field must be covered by exactly one of fieldToGuard or notQueryGated")
+}
+
+func TestScrapeMaxConnections(t *testing.T) {
+	cfg := createDefaultConfig().(*Config)
+	cfg.MetricsBuilderConfig.Metrics.MysqlConnectionMax.Enabled = true
+	scraper, err := newMySQLScraper(receivertest.NewNopSettings(metadata.Type), cfg, nil, newCache[int64](1), newTTLCache[string](1, 0))
+	require.NoError(t, err)
+
+	scraper.sqlclient = &mockClient{maxConnections: 151}
+	errs := &scrapererror.ScrapeErrors{}
+	scraper.scrapeMaxConnections(pcommon.NewTimestampFromTime(time.Unix(0, 0)), errs)
+	require.NoError(t, errs.Combine())
+	metrics := scraper.mb.Emit().ResourceMetrics().At(0).ScopeMetrics().At(0).Metrics()
+	require.Equal(t, 1, metrics.Len())
+	assert.Equal(t, "mysql.connection.max", metrics.At(0).Name())
+	assert.Equal(t, int64(151), metrics.At(0).Gauge().DataPoints().At(0).IntValue())
+
+	scraper.sqlclient = &mockClient{maxConnectionsErr: errors.New("denied")}
+	errs = &scrapererror.ScrapeErrors{}
+	scraper.scrapeMaxConnections(pcommon.NewTimestampFromTime(time.Unix(0, 0)), errs)
+	require.Error(t, errs.Combine())
+}
+
+func TestScrapeReplicaThreadRunningCarriesSourceAddress(t *testing.T) {
+	cfg := createDefaultConfig().(*Config)
+	cfg.MetricsBuilderConfig.Metrics.MysqlReplicaThreadRunning.Enabled = true
+	scraper, err := newMySQLScraper(receivertest.NewNopSettings(metadata.Type), cfg, nil, newCache[int64](1), newTTLCache[string](1, 0))
+	require.NoError(t, err)
+	scraper.sqlclient = &mockClient{replicaStatusStats: []replicaStatusStats{
+		{replicaIORunning: "Yes", replicaSQLRunning: "No", sourceHost: "shop-source", sourcePort: 3306},
+	}}
+	scraper.scrapeReplicaStatusStats(pcommon.NewTimestampFromTime(time.Unix(0, 0)))
+
+	dps := scraper.mb.Emit().ResourceMetrics().At(0).ScopeMetrics().At(0).Metrics().At(0).Gauge().DataPoints()
+	require.Equal(t, 2, dps.Len())
+	for i := 0; i < dps.Len(); i++ {
+		address, ok := dps.At(i).Attributes().Get("mysql.replica.source.address")
+		require.True(t, ok)
+		assert.Equal(t, "shop-source:3306", address.Str())
+	}
+	assert.Equal(t, "", replicaSourceAddress("", 3306))
+}
+
+func TestReplicaSourceAddressIsLeftOutWhenUnknown(t *testing.T) {
+	cfg := createDefaultConfig().(*Config)
+	cfg.MetricsBuilderConfig.Metrics.MysqlReplicaThreadRunning.Enabled = true
+	scraper, err := newMySQLScraper(receivertest.NewNopSettings(metadata.Type), cfg, nil, newCache[int64](1), newTTLCache[string](1, 0))
+	require.NoError(t, err)
+	scraper.sqlclient = &mockClient{replicaStatusStats: []replicaStatusStats{{replicaIORunning: "Yes", replicaSQLRunning: "Yes"}}}
+	scraper.scrapeReplicaStatusStats(pcommon.NewTimestampFromTime(time.Unix(0, 0)))
+	emitted := scraper.mb.Emit()
+	dropEmptyAttribute(emitted, "mysql.replica.source.address")
+
+	dps := emitted.ResourceMetrics().At(0).ScopeMetrics().At(0).Metrics().At(0).Gauge().DataPoints()
+	for i := 0; i < dps.Len(); i++ {
+		_, ok := dps.At(i).Attributes().Get("mysql.replica.source.address")
+		assert.False(t, ok)
+	}
+}
+
+func scrapeDeadlocksWith(t *testing.T, client *mockClient) (*scrapererror.ScrapeErrors, []string, pmetric.Metrics) {
+	t.Helper()
+	cfg := createDefaultConfig().(*Config)
+	cfg.MetricsBuilderConfig.Metrics.MysqlInnodbDeadlocks.Enabled = true
+	scraper, err := newMySQLScraper(receivertest.NewNopSettings(metadata.Type), cfg, nil, newCache[int64](1), newTTLCache[string](1, 0))
+	require.NoError(t, err)
+	scraper.sqlclient = client
+	errs := &scrapererror.ScrapeErrors{}
+	scraper.scrapeInnodbDeadlocks(pcommon.NewTimestampFromTime(time.Unix(0, 0)), errs)
+	emitted := scraper.mb.Emit()
+	return errs, emittedMetricNames(emitted), emitted
+}
+
+func TestScrapeInnodbDeadlocksValue(t *testing.T) {
+	errs, names, emitted := scrapeDeadlocksWith(t, &mockClient{deadlocks: 37, deadlocksReadable: true})
+	require.NoError(t, errs.Combine())
+	require.Equal(t, []string{"mysql.innodb.deadlocks"}, names)
+	sum := emitted.ResourceMetrics().At(0).ScopeMetrics().At(0).Metrics().At(0).Sum()
+	assert.True(t, sum.IsMonotonic())
+	assert.Equal(t, int64(37), sum.DataPoints().At(0).IntValue())
+}
+
+func TestScrapeInnodbDeadlocksCounterDisabledSendsNothing(t *testing.T) {
+	errs, names, _ := scrapeDeadlocksWith(t, &mockClient{deadlocks: 0, deadlocksReadable: false})
+	require.NoError(t, errs.Combine())
+	assert.Empty(t, names, "a 0 would claim there were no deadlocks")
+}
+
+func TestScrapeInnodbDeadlocksQueryError(t *testing.T) {
+	errs, names, _ := scrapeDeadlocksWith(t, &mockClient{deadlocksErr: errors.New("query failed")})
+	require.Error(t, errs.Combine())
+	assert.Empty(t, names)
 }

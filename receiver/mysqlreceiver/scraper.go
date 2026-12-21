@@ -13,10 +13,12 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -63,18 +65,19 @@ func newServiceInstanceID(seed string) string {
 }
 
 type mySQLScraper struct {
-	sqlclient              client
-	clientFactory          mySQLClientFactory
-	logger                 *zap.Logger
-	config                 *Config
-	mb                     *metadata.MetricsBuilder
-	lb                     *metadata.LogsBuilder
-	cache                  *lru.Cache[string, int64]
-	queryPlanCache         *expirable.LRU[string, string]
-	obfuscator             *obfuscator
-	lastExecutionTimestamp time.Time
-	serviceInstanceID      string
-	serverEndpoint         resolvedEndpoint
+	sqlclient               client
+	deadlocksUnreadableOnce sync.Once
+	clientFactory           mySQLClientFactory
+	logger                  *zap.Logger
+	config                  *Config
+	mb                      *metadata.MetricsBuilder
+	lb                      *metadata.LogsBuilder
+	cache                   *lru.Cache[string, int64]
+	queryPlanCache          *expirable.LRU[string, string]
+	obfuscator              *obfuscator
+	lastExecutionTimestamp  time.Time
+	serviceInstanceID       string
+	serverEndpoint          resolvedEndpoint
 
 	// detectedVersion is the database product and version detected at Connect time.
 	// It is set once during start() and used to stamp the db.system.name and
@@ -188,6 +191,7 @@ func (m *mySQLScraper) scrape(context.Context) (pmetric.Metrics, error) {
 	// collect innodb metrics.
 	m.scrapeInnodbStats(now, errs)
 	m.scrapeInnodbTransactionStats(now, errs)
+	m.scrapeInnodbDeadlocks(now, errs)
 
 	// collect io_waits metrics.
 	m.scrapeTableIoWaitsStats(now, errs)
@@ -202,6 +206,7 @@ func (m *mySQLScraper) scrape(context.Context) (pmetric.Metrics, error) {
 	m.scrapeStatementEventsStats(now, errs)
 	m.scrapeQueryExecutionTime(now, errs)
 	m.scrapeActiveSessionCount(now, errs)
+	m.scrapeMaxConnections(now, errs)
 	// collect lock table events metrics
 	m.scrapeTableLockWaitEventStats(now, errs)
 
@@ -215,7 +220,31 @@ func (m *mySQLScraper) scrape(context.Context) (pmetric.Metrics, error) {
 	m.setResourceAttributes(rb)
 	m.mb.EmitForResource(metadata.WithResource(rb.Emit()))
 
-	return m.mb.Emit(), errs.Combine()
+	emitted := m.mb.Emit()
+	dropEmptyAttribute(emitted, "mysql.replica.source.address")
+	return emitted, errs.Combine()
+}
+
+// dropEmptyAttribute removes key from every gauge data point where it is the empty string, so a
+// fact that is unknown is left out instead of being sent as "".
+func dropEmptyAttribute(metrics pmetric.Metrics, key string) {
+	for i := 0; i < metrics.ResourceMetrics().Len(); i++ {
+		scopes := metrics.ResourceMetrics().At(i).ScopeMetrics()
+		for j := 0; j < scopes.Len(); j++ {
+			for k := 0; k < scopes.At(j).Metrics().Len(); k++ {
+				metric := scopes.At(j).Metrics().At(k)
+				if metric.Type() != pmetric.MetricTypeGauge {
+					continue
+				}
+				for d := 0; d < metric.Gauge().DataPoints().Len(); d++ {
+					attrs := metric.Gauge().DataPoints().At(d).Attributes()
+					if value, ok := attrs.Get(key); ok && value.Str() == "" {
+						attrs.Remove(key)
+					}
+				}
+			}
+		}
+	}
 }
 
 // emitLogs emits accumulated log records, stamps the resource
@@ -848,6 +877,32 @@ func (m *mySQLScraper) scrapeInnodbTransactionStats(now pcommon.Timestamp, errs 
 	}
 }
 
+func (m *mySQLScraper) innodbDeadlocksMetricsEnabled() bool {
+	return m.config.MetricsBuilderConfig.Metrics.MysqlInnodbDeadlocks.Enabled
+}
+
+// scrapeInnodbDeadlocks sends no data point when the counter is switched off or missing: 0 would
+// claim that there were no deadlocks.
+func (m *mySQLScraper) scrapeInnodbDeadlocks(now pcommon.Timestamp, errs *scrapererror.ScrapeErrors) {
+	if !m.innodbDeadlocksMetricsEnabled() {
+		return
+	}
+
+	deadlocks, readable, err := m.sqlclient.getInnodbDeadlocks()
+	if err != nil {
+		m.logger.Error("Failed to fetch InnoDB deadlocks", zap.Error(err))
+		errs.AddPartial(1, err)
+		return
+	}
+	if !readable {
+		m.deadlocksUnreadableOnce.Do(func() {
+			m.logger.Debug("innodb_metrics lock_deadlocks is disabled or missing; mysql.innodb.deadlocks is not sent")
+		})
+		return
+	}
+	m.mb.RecordMysqlInnodbDeadlocksDataPoint(now, deadlocks)
+}
+
 func (m *mySQLScraper) scrapeInnodbRedoLogStats(now pcommon.Timestamp, globalStats map[string]string, errs *scrapererror.ScrapeErrors) {
 	if !m.hasEnabledInnodbRedoLogMetric() {
 		return
@@ -1061,6 +1116,25 @@ func (m *mySQLScraper) scrapeActiveSessionCount(now pcommon.Timestamp, errs *scr
 	m.mb.RecordMysqlSessionActiveCountDataPoint(now, activeSessionCount)
 }
 
+// maxConnectionsMetricsEnabled reports whether the max_connections query is needed.
+func (m *mySQLScraper) maxConnectionsMetricsEnabled() bool {
+	return m.config.MetricsBuilderConfig.Metrics.MysqlConnectionMax.Enabled
+}
+
+func (m *mySQLScraper) scrapeMaxConnections(now pcommon.Timestamp, errs *scrapererror.ScrapeErrors) {
+	if !m.maxConnectionsMetricsEnabled() {
+		return
+	}
+
+	maxConnections, err := m.sqlclient.getMaxConnections()
+	if err != nil {
+		m.logger.Error("Failed to fetch max_connections", zap.Error(err))
+		errs.AddPartial(1, err)
+		return
+	}
+	m.mb.RecordMysqlConnectionMaxDataPoint(now, maxConnections)
+}
+
 func (m *mySQLScraper) scrapeTableLockWaitEventStats(now pcommon.Timestamp, errs *scrapererror.ScrapeErrors) {
 	if !m.tableLockWaitEventMetricsEnabled() {
 		return
@@ -1125,9 +1199,18 @@ func (m *mySQLScraper) scrapeReplicaStatusStats(now pcommon.Timestamp) {
 		}
 
 		m.mb.RecordMysqlReplicaSQLDelayDataPoint(now, s.sqlDelay)
-		m.mb.RecordMysqlReplicaThreadRunningDataPoint(now, replicaThreadRunningValue(s.replicaIORunning), metadata.AttributeMysqlReplicaThreadTypeIo, s.channelName)
-		m.mb.RecordMysqlReplicaThreadRunningDataPoint(now, replicaThreadRunningValue(s.replicaSQLRunning), metadata.AttributeMysqlReplicaThreadTypeSQL, s.channelName)
+		sourceAddress := replicaSourceAddress(s.sourceHost, s.sourcePort)
+		m.mb.RecordMysqlReplicaThreadRunningDataPoint(now, replicaThreadRunningValue(s.replicaIORunning), metadata.AttributeMysqlReplicaThreadTypeIo, s.channelName, sourceAddress)
+		m.mb.RecordMysqlReplicaThreadRunningDataPoint(now, replicaThreadRunningValue(s.replicaSQLRunning), metadata.AttributeMysqlReplicaThreadTypeSQL, s.channelName, sourceAddress)
 	}
+}
+
+// replicaSourceAddress is "host:port" of the source, empty when the replica has none configured.
+func replicaSourceAddress(host string, port int64) string {
+	if host == "" {
+		return ""
+	}
+	return net.JoinHostPort(host, strconv.FormatInt(port, 10))
 }
 
 func replicaThreadRunningValue(status string) int64 {
