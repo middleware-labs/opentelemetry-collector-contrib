@@ -123,6 +123,14 @@ attributes:
       - user
       - warning
       - tripwire
+  mongodb.cache.size.type:
+    description: Which WiredTiger cache size the value is.
+    type: string
+    requirement_level: recommended
+    enum:
+      - used
+      - dirty
+      - limit
   mongodb.client.app.name:
     description: The identifier of the client application which ran the operation, as set by the driver's `appName` connection option.
     type: string
@@ -248,6 +256,10 @@ attributes:
     enum:
       - applied
       - durable
+  mongodb.replica_set.name:
+    description: The name of the replica set.
+    type: string
+    requirement_level: recommended
   mongodb.wt.concurrent_transaction.ticket.type:
     description: The WiredTiger concurrent-transaction ticket type.
     type: string
@@ -397,6 +409,14 @@ metrics:
       value_type: int
       monotonic: true
     attributes: [type]
+  mongodb.cache.size:
+    description: Size of the WiredTiger cache in bytes, as currently used, as dirty data and as the configured limit.
+    stability: development
+    unit: By
+    enabled: false
+    gauge:
+      value_type: int
+    attributes: [mongodb.cache.size.type]
   mongodb.collection.count:
     description: The number of collections.
     stability: development
@@ -681,13 +701,25 @@ metrics:
       value_type: int
       monotonic: true
     attributes: [operation]
+  mongodb.operation.latency.count:
+    description: The number of operations included in the operation latency statistics.
+    stability: development
+    unit: "{operation}"
+    enabled: false
+    sum:
+      value_type: int
+      aggregation_temporality: cumulative
+      monotonic: true
+    attributes: [operation_latency]
   mongodb.operation.latency.time:
-    description: The latency of operations.
+    description: Cumulative latency of operations.
     stability: development
     unit: us
     enabled: false
-    gauge:
+    sum:
       value_type: int
+      aggregation_temporality: cumulative
+      monotonic: true
     attributes: [operation_latency]
   mongodb.operation.repl.count:
     description: The number of replicated operations executed.
@@ -758,6 +790,15 @@ metrics:
       monotonic: false
   mongodb.query_executor.collection_scan.count:
     description: The number of queries that performed a collection scan.
+    stability: development
+    unit: "{query}"
+    enabled: false
+    sum:
+      value_type: int
+      aggregation_temporality: cumulative
+      monotonic: true
+  mongodb.query_executor.collection_scan.non_tailable.count:
+    description: The number of queries that performed a collection scan without a tailable cursor.
     stability: development
     unit: "{query}"
     enabled: false
@@ -847,7 +888,15 @@ metrics:
       value_type: int
       aggregation_temporality: cumulative
       monotonic: false
-    attributes: [mongodb.replica.state]
+    attributes: [mongodb.replica.state, mongodb.replica.name, mongodb.replica_set.name]
+  mongodb.replica_set.delay.planned:
+    description: The delay a replica set member applies on purpose (secondaryDelaySecs). Reported by the primary, only for members with a delay.
+    stability: development
+    unit: s
+    enabled: false
+    gauge:
+      value_type: int
+    attributes: [mongodb.replica.name]
   mongodb.replica_set.headroom:
     description: The time margin a replica set member has before it falls off the end of the oplog.
     stability: development

@@ -406,6 +406,26 @@ func (ms *MysqlConnectionErrorsMetricConfig) Validate() error {
 	return nil
 }
 
+// MysqlConnectionMaxMetricConfig provides config for the mysql.connection.max metric.
+type MysqlConnectionMaxMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+}
+
+func (ms *MysqlConnectionMaxMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
 // MysqlDoubleWritesMetricAttributeKey specifies the key of an attribute for the mysql.double_writes metric.
 type MysqlDoubleWritesMetricAttributeKey string
 
@@ -669,6 +689,26 @@ func (ms *MysqlInnodbDataFileIoMetricConfig) Validate() error {
 		return fmt.Errorf("invalid aggregation strategy %q, valid strategies: [%s, %s, %s, %s]", ms.AggregationStrategy, AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax)
 	}
 
+	return nil
+}
+
+// MysqlInnodbDeadlocksMetricConfig provides config for the mysql.innodb.deadlocks metric.
+type MysqlInnodbDeadlocksMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+}
+
+func (ms *MysqlInnodbDeadlocksMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
 	return nil
 }
 
@@ -1632,8 +1672,9 @@ func (ms *MysqlReplicaTempTableOpenMetricConfig) Unmarshal(parser *confmap.Conf)
 type MysqlReplicaThreadRunningMetricAttributeKey string
 
 const (
-	MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaThreadType  MysqlReplicaThreadRunningMetricAttributeKey = "mysql.replica.thread.type"
-	MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaChannelName MysqlReplicaThreadRunningMetricAttributeKey = "mysql.replica.channel.name"
+	MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaThreadType    MysqlReplicaThreadRunningMetricAttributeKey = "mysql.replica.thread.type"
+	MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaChannelName   MysqlReplicaThreadRunningMetricAttributeKey = "mysql.replica.channel.name"
+	MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaSourceAddress MysqlReplicaThreadRunningMetricAttributeKey = "mysql.replica.source.address"
 )
 
 // MysqlReplicaThreadRunningMetricConfig provides config for the mysql.replica.thread.running metric.
@@ -1662,9 +1703,9 @@ func (ms *MysqlReplicaThreadRunningMetricConfig) Unmarshal(parser *confmap.Conf)
 func (ms *MysqlReplicaThreadRunningMetricConfig) Validate() error {
 	for _, val := range ms.EnabledAttributes {
 		switch val {
-		case MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaThreadType, MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaChannelName:
+		case MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaThreadType, MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaChannelName, MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaSourceAddress:
 		default:
-			return fmt.Errorf("metric mysql.replica.thread.running doesn't have an attribute %v, valid attributes: [mysql.replica.thread.type, mysql.replica.channel.name]", val)
+			return fmt.Errorf("metric mysql.replica.thread.running doesn't have an attribute %v, valid attributes: [mysql.replica.thread.type, mysql.replica.channel.name, mysql.replica.source.address]", val)
 		}
 	}
 
@@ -1970,6 +2011,156 @@ func (ms *MysqlStatementEventWaitTimeMetricConfig) Validate() error {
 		case MysqlStatementEventWaitTimeMetricAttributeKeySchema, MysqlStatementEventWaitTimeMetricAttributeKeyDigest, MysqlStatementEventWaitTimeMetricAttributeKeyDigestText:
 		default:
 			return fmt.Errorf("metric mysql.statement_event.wait.time doesn't have an attribute %v, valid attributes: [schema, digest, digest_text]", val)
+		}
+	}
+
+	switch ms.AggregationStrategy {
+	case AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax:
+	default:
+		return fmt.Errorf("invalid aggregation strategy %q, valid strategies: [%s, %s, %s, %s]", ms.AggregationStrategy, AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax)
+	}
+
+	return nil
+}
+
+// MysqlTableAutoIncrementLimitMetricAttributeKey specifies the key of an attribute for the mysql.table.auto_increment.limit metric.
+type MysqlTableAutoIncrementLimitMetricAttributeKey string
+
+const (
+	MysqlTableAutoIncrementLimitMetricAttributeKeyTableName       MysqlTableAutoIncrementLimitMetricAttributeKey = "table"
+	MysqlTableAutoIncrementLimitMetricAttributeKeySchema          MysqlTableAutoIncrementLimitMetricAttributeKey = "schema"
+	MysqlTableAutoIncrementLimitMetricAttributeKeyMysqlColumnName MysqlTableAutoIncrementLimitMetricAttributeKey = "mysql.column.name"
+)
+
+// MysqlTableAutoIncrementLimitMetricConfig provides config for the mysql.table.auto_increment.limit metric.
+type MysqlTableAutoIncrementLimitMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+
+	AggregationStrategy string                                           `mapstructure:"aggregation_strategy"`
+	EnabledAttributes   []MysqlTableAutoIncrementLimitMetricAttributeKey `mapstructure:"attributes"`
+}
+
+func (ms *MysqlTableAutoIncrementLimitMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
+func (ms *MysqlTableAutoIncrementLimitMetricConfig) Validate() error {
+	for _, val := range ms.EnabledAttributes {
+		switch val {
+		case MysqlTableAutoIncrementLimitMetricAttributeKeyTableName, MysqlTableAutoIncrementLimitMetricAttributeKeySchema, MysqlTableAutoIncrementLimitMetricAttributeKeyMysqlColumnName:
+		default:
+			return fmt.Errorf("metric mysql.table.auto_increment.limit doesn't have an attribute %v, valid attributes: [table, schema, mysql.column.name]", val)
+		}
+	}
+
+	switch ms.AggregationStrategy {
+	case AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax:
+	default:
+		return fmt.Errorf("invalid aggregation strategy %q, valid strategies: [%s, %s, %s, %s]", ms.AggregationStrategy, AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax)
+	}
+
+	return nil
+}
+
+// MysqlTableAutoIncrementUsageMetricAttributeKey specifies the key of an attribute for the mysql.table.auto_increment.usage metric.
+type MysqlTableAutoIncrementUsageMetricAttributeKey string
+
+const (
+	MysqlTableAutoIncrementUsageMetricAttributeKeyTableName       MysqlTableAutoIncrementUsageMetricAttributeKey = "table"
+	MysqlTableAutoIncrementUsageMetricAttributeKeySchema          MysqlTableAutoIncrementUsageMetricAttributeKey = "schema"
+	MysqlTableAutoIncrementUsageMetricAttributeKeyMysqlColumnName MysqlTableAutoIncrementUsageMetricAttributeKey = "mysql.column.name"
+)
+
+// MysqlTableAutoIncrementUsageMetricConfig provides config for the mysql.table.auto_increment.usage metric.
+type MysqlTableAutoIncrementUsageMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+
+	AggregationStrategy string                                           `mapstructure:"aggregation_strategy"`
+	EnabledAttributes   []MysqlTableAutoIncrementUsageMetricAttributeKey `mapstructure:"attributes"`
+}
+
+func (ms *MysqlTableAutoIncrementUsageMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
+func (ms *MysqlTableAutoIncrementUsageMetricConfig) Validate() error {
+	for _, val := range ms.EnabledAttributes {
+		switch val {
+		case MysqlTableAutoIncrementUsageMetricAttributeKeyTableName, MysqlTableAutoIncrementUsageMetricAttributeKeySchema, MysqlTableAutoIncrementUsageMetricAttributeKeyMysqlColumnName:
+		default:
+			return fmt.Errorf("metric mysql.table.auto_increment.usage doesn't have an attribute %v, valid attributes: [table, schema, mysql.column.name]", val)
+		}
+	}
+
+	switch ms.AggregationStrategy {
+	case AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax:
+	default:
+		return fmt.Errorf("invalid aggregation strategy %q, valid strategies: [%s, %s, %s, %s]", ms.AggregationStrategy, AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax)
+	}
+
+	return nil
+}
+
+// MysqlTableAutoIncrementUtilizationMetricAttributeKey specifies the key of an attribute for the mysql.table.auto_increment.utilization metric.
+type MysqlTableAutoIncrementUtilizationMetricAttributeKey string
+
+const (
+	MysqlTableAutoIncrementUtilizationMetricAttributeKeyTableName       MysqlTableAutoIncrementUtilizationMetricAttributeKey = "table"
+	MysqlTableAutoIncrementUtilizationMetricAttributeKeySchema          MysqlTableAutoIncrementUtilizationMetricAttributeKey = "schema"
+	MysqlTableAutoIncrementUtilizationMetricAttributeKeyMysqlColumnName MysqlTableAutoIncrementUtilizationMetricAttributeKey = "mysql.column.name"
+)
+
+// MysqlTableAutoIncrementUtilizationMetricConfig provides config for the mysql.table.auto_increment.utilization metric.
+type MysqlTableAutoIncrementUtilizationMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+
+	AggregationStrategy string                                                 `mapstructure:"aggregation_strategy"`
+	EnabledAttributes   []MysqlTableAutoIncrementUtilizationMetricAttributeKey `mapstructure:"attributes"`
+}
+
+func (ms *MysqlTableAutoIncrementUtilizationMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
+func (ms *MysqlTableAutoIncrementUtilizationMetricConfig) Validate() error {
+	for _, val := range ms.EnabledAttributes {
+		switch val {
+		case MysqlTableAutoIncrementUtilizationMetricAttributeKeyTableName, MysqlTableAutoIncrementUtilizationMetricAttributeKeySchema, MysqlTableAutoIncrementUtilizationMetricAttributeKeyMysqlColumnName:
+		default:
+			return fmt.Errorf("metric mysql.table.auto_increment.utilization doesn't have an attribute %v, valid attributes: [table, schema, mysql.column.name]", val)
 		}
 	}
 
@@ -2646,12 +2837,14 @@ type MetricsConfig struct {
 	MysqlCommands                           MysqlCommandsMetricConfig                           `mapstructure:"mysql.commands"`
 	MysqlConnectionCount                    MysqlConnectionCountMetricConfig                    `mapstructure:"mysql.connection.count"`
 	MysqlConnectionErrors                   MysqlConnectionErrorsMetricConfig                   `mapstructure:"mysql.connection.errors"`
+	MysqlConnectionMax                      MysqlConnectionMaxMetricConfig                      `mapstructure:"mysql.connection.max"`
 	MysqlDoubleWrites                       MysqlDoubleWritesMetricConfig                       `mapstructure:"mysql.double_writes"`
 	MysqlFileOpen                           MysqlFileOpenMetricConfig                           `mapstructure:"mysql.file.open"`
 	MysqlHandlers                           MysqlHandlersMetricConfig                           `mapstructure:"mysql.handlers"`
 	MysqlIndexIoWaitCount                   MysqlIndexIoWaitCountMetricConfig                   `mapstructure:"mysql.index.io.wait.count"`
 	MysqlIndexIoWaitTime                    MysqlIndexIoWaitTimeMetricConfig                    `mapstructure:"mysql.index.io.wait.time"`
 	MysqlInnodbDataFileIo                   MysqlInnodbDataFileIoMetricConfig                   `mapstructure:"mysql.innodb.data_file.io"`
+	MysqlInnodbDeadlocks                    MysqlInnodbDeadlocksMetricConfig                    `mapstructure:"mysql.innodb.deadlocks"`
 	MysqlInnodbHistoryListLength            MysqlInnodbHistoryListLengthMetricConfig            `mapstructure:"mysql.innodb.history_list.length"`
 	MysqlInnodbOperationPending             MysqlInnodbOperationPendingMetricConfig             `mapstructure:"mysql.innodb.operation.pending"`
 	MysqlInnodbRedoLogCheckpointAge         MysqlInnodbRedoLogCheckpointAgeMetricConfig         `mapstructure:"mysql.innodb.redo_log.checkpoint.age"`
@@ -2692,6 +2885,9 @@ type MetricsConfig struct {
 	MysqlSorts                              MysqlSortsMetricConfig                              `mapstructure:"mysql.sorts"`
 	MysqlStatementEventCount                MysqlStatementEventCountMetricConfig                `mapstructure:"mysql.statement_event.count"`
 	MysqlStatementEventWaitTime             MysqlStatementEventWaitTimeMetricConfig             `mapstructure:"mysql.statement_event.wait.time"`
+	MysqlTableAutoIncrementLimit            MysqlTableAutoIncrementLimitMetricConfig            `mapstructure:"mysql.table.auto_increment.limit"`
+	MysqlTableAutoIncrementUsage            MysqlTableAutoIncrementUsageMetricConfig            `mapstructure:"mysql.table.auto_increment.usage"`
+	MysqlTableAutoIncrementUtilization      MysqlTableAutoIncrementUtilizationMetricConfig      `mapstructure:"mysql.table.auto_increment.utilization"`
 	MysqlTableAverageRowLength              MysqlTableAverageRowLengthMetricConfig              `mapstructure:"mysql.table.average_row_length"`
 	MysqlTableIoWaitCount                   MysqlTableIoWaitCountMetricConfig                   `mapstructure:"mysql.table.io.wait.count"`
 	MysqlTableIoWaitTime                    MysqlTableIoWaitTimeMetricConfig                    `mapstructure:"mysql.table.io.wait.time"`
@@ -2755,6 +2951,9 @@ func DefaultMetricsConfig() MetricsConfig {
 			AggregationStrategy: AggregationStrategySum,
 			EnabledAttributes:   []MysqlConnectionErrorsMetricAttributeKey{MysqlConnectionErrorsMetricAttributeKeyConnectionError},
 		},
+		MysqlConnectionMax: MysqlConnectionMaxMetricConfig{
+			Enabled: false,
+		},
 		MysqlDoubleWrites: MysqlDoubleWritesMetricConfig{
 			Enabled:             true,
 			AggregationStrategy: AggregationStrategySum,
@@ -2782,6 +2981,9 @@ func DefaultMetricsConfig() MetricsConfig {
 			Enabled:             false,
 			AggregationStrategy: AggregationStrategySum,
 			EnabledAttributes:   []MysqlInnodbDataFileIoMetricAttributeKey{MysqlInnodbDataFileIoMetricAttributeKeyDiskIoDirection},
+		},
+		MysqlInnodbDeadlocks: MysqlInnodbDeadlocksMetricConfig{
+			Enabled: false,
 		},
 		MysqlInnodbHistoryListLength: MysqlInnodbHistoryListLengthMetricConfig{
 			Enabled: false,
@@ -2903,7 +3105,7 @@ func DefaultMetricsConfig() MetricsConfig {
 		MysqlReplicaThreadRunning: MysqlReplicaThreadRunningMetricConfig{
 			Enabled:             false,
 			AggregationStrategy: AggregationStrategyAvg,
-			EnabledAttributes:   []MysqlReplicaThreadRunningMetricAttributeKey{MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaThreadType, MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaChannelName},
+			EnabledAttributes:   []MysqlReplicaThreadRunningMetricAttributeKey{MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaThreadType, MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaChannelName, MysqlReplicaThreadRunningMetricAttributeKeyMysqlReplicaSourceAddress},
 		},
 		MysqlReplicaTimeBehindSource: MysqlReplicaTimeBehindSourceMetricConfig{
 			Enabled: false,
@@ -2938,6 +3140,21 @@ func DefaultMetricsConfig() MetricsConfig {
 			Enabled:             false,
 			AggregationStrategy: AggregationStrategySum,
 			EnabledAttributes:   []MysqlStatementEventWaitTimeMetricAttributeKey{MysqlStatementEventWaitTimeMetricAttributeKeySchema, MysqlStatementEventWaitTimeMetricAttributeKeyDigest, MysqlStatementEventWaitTimeMetricAttributeKeyDigestText},
+		},
+		MysqlTableAutoIncrementLimit: MysqlTableAutoIncrementLimitMetricConfig{
+			Enabled:             false,
+			AggregationStrategy: AggregationStrategyAvg,
+			EnabledAttributes:   []MysqlTableAutoIncrementLimitMetricAttributeKey{MysqlTableAutoIncrementLimitMetricAttributeKeyTableName, MysqlTableAutoIncrementLimitMetricAttributeKeySchema, MysqlTableAutoIncrementLimitMetricAttributeKeyMysqlColumnName},
+		},
+		MysqlTableAutoIncrementUsage: MysqlTableAutoIncrementUsageMetricConfig{
+			Enabled:             false,
+			AggregationStrategy: AggregationStrategyAvg,
+			EnabledAttributes:   []MysqlTableAutoIncrementUsageMetricAttributeKey{MysqlTableAutoIncrementUsageMetricAttributeKeyTableName, MysqlTableAutoIncrementUsageMetricAttributeKeySchema, MysqlTableAutoIncrementUsageMetricAttributeKeyMysqlColumnName},
+		},
+		MysqlTableAutoIncrementUtilization: MysqlTableAutoIncrementUtilizationMetricConfig{
+			Enabled:             false,
+			AggregationStrategy: AggregationStrategyAvg,
+			EnabledAttributes:   []MysqlTableAutoIncrementUtilizationMetricAttributeKey{MysqlTableAutoIncrementUtilizationMetricAttributeKeyTableName, MysqlTableAutoIncrementUtilizationMetricAttributeKeySchema, MysqlTableAutoIncrementUtilizationMetricAttributeKeyMysqlColumnName},
 		},
 		MysqlTableAverageRowLength: MysqlTableAverageRowLengthMetricConfig{
 			Enabled:             false,

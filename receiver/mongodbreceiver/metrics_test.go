@@ -175,13 +175,86 @@ func newWTScraper(t *testing.T) *mongodbScraper {
 	return newMongodbScraper(receivertest.NewNopSettings(metadata.Type), cfg)
 }
 
-// newQueryExecutorScraper builds a scraper with all three query executor metrics enabled.
+// newLatencyScraper builds a scraper with the operation latency count metric enabled.
+func newLatencyScraper(t *testing.T) *mongodbScraper {
+	t.Helper()
+	cfg := createDefaultConfig().(*Config)
+	cfg.MetricsBuilderConfig.Metrics.MongodbOperationLatencyCount.Enabled = true
+	return newMongodbScraper(receivertest.NewNopSettings(metadata.Type), cfg)
+}
+
+func TestRecordLatencyCount(t *testing.T) {
+	s := newLatencyScraper(t)
+	doc, err := loadAdminStatusAsMap()
+	require.NoError(t, err)
+	errs := &scrapererror.ScrapeErrors{}
+	now := pcommon.NewTimestampFromTime(time.Now())
+
+	s.recordLatencyCount(now, doc, errs)
+	require.NoError(t, errs.Combine())
+
+	m := findMetric(t, s.mb.Emit(), "mongodb.operation.latency.count")
+	require.Equal(t, pmetric.MetricTypeSum, m.Type())
+	// The values come from opLatencies.*.ops, not .latency: the fixture reports
+	// opLatencies.commands.latency 8631 against opLatencies.commands.ops 23.
+	require.Equal(t, map[string]int64{
+		"read":    0,
+		"write":   0,
+		"command": 23,
+	}, sumIntByAttr(t, m, "operation"))
+}
+
+// TestRecordLatencyCountPerOperation gives each operation class a distinct value, which the
+// shared fixture cannot do because its read and write counters are both zero.
+func TestRecordLatencyCountPerOperation(t *testing.T) {
+	s := newLatencyScraper(t)
+	doc := bson.M{
+		"opLatencies": bson.M{
+			"reads":        bson.M{"latency": int64(1100), "ops": int64(11)},
+			"writes":       bson.M{"latency": int64(2200), "ops": int64(22)},
+			"commands":     bson.M{"latency": int64(3300), "ops": int64(33)},
+			"transactions": bson.M{"latency": int64(4400), "ops": int64(44)},
+		},
+	}
+	errs := &scrapererror.ScrapeErrors{}
+	now := pcommon.NewTimestampFromTime(time.Now())
+
+	s.recordLatencyCount(now, doc, errs)
+	require.NoError(t, errs.Combine())
+
+	m := findMetric(t, s.mb.Emit(), "mongodb.operation.latency.count")
+	// opLatencies.transactions is reported by the server but stays out of the metric, so that
+	// this pairs point-for-point with mongodb.operation.latency.time.
+	require.Equal(t, 3, m.Sum().DataPoints().Len())
+	require.Equal(t, map[string]int64{
+		"read":    11,
+		"write":   22,
+		"command": 33,
+	}, sumIntByAttr(t, m, "operation"))
+}
+
+func TestRecordLatencyCountMissingSubdocument(t *testing.T) {
+	s := newLatencyScraper(t)
+	errs := &scrapererror.ScrapeErrors{}
+	now := pcommon.NewTimestampFromTime(time.Now())
+
+	s.recordLatencyCount(now, bson.M{}, errs)
+
+	var partial scrapererror.PartialScrapeError
+	require.ErrorAs(t, errs.Combine(), &partial)
+	// One failure per operation class.
+	require.Equal(t, 3, partial.Failed)
+	require.Equal(t, 0, s.mb.Emit().MetricCount())
+}
+
+// newQueryExecutorScraper builds a scraper with all four query executor metrics enabled.
 func newQueryExecutorScraper(t *testing.T) *mongodbScraper {
 	t.Helper()
 	cfg := createDefaultConfig().(*Config)
 	cfg.MetricsBuilderConfig.Metrics.MongodbQueryExecutorIndexKeyScannedCount.Enabled = true
 	cfg.MetricsBuilderConfig.Metrics.MongodbQueryExecutorDocumentScannedCount.Enabled = true
 	cfg.MetricsBuilderConfig.Metrics.MongodbQueryExecutorCollectionScanCount.Enabled = true
+	cfg.MetricsBuilderConfig.Metrics.MongodbQueryExecutorCollectionScanNonTailableCount.Enabled = true
 	return newMongodbScraper(receivertest.NewNopSettings(metadata.Type), cfg)
 }
 
@@ -239,6 +312,24 @@ func TestRecordQueryExecutorCollectionScans(t *testing.T) {
 
 // TestRecordQueryExecutorMissingSubdocument covers a server that does not report queryExecutor at
 // all: the scrape records partial errors rather than failing, and emits no data points.
+func TestRecordQueryExecutorNonTailableCollectionScans(t *testing.T) {
+	s := newQueryExecutorScraper(t)
+	doc, err := loadAdminStatusAsMap()
+	require.NoError(t, err)
+	errs := &scrapererror.ScrapeErrors{}
+	now := pcommon.NewTimestampFromTime(time.Now())
+
+	s.recordQueryExecutorNonTailableCollectionScans(now, doc, errs)
+	require.NoError(t, errs.Combine())
+
+	m := findMetric(t, s.mb.Emit(), "mongodb.query_executor.collection_scan.non_tailable.count")
+	require.Equal(t, pmetric.MetricTypeSum, m.Type())
+	require.Equal(t, 1, m.Sum().DataPoints().Len())
+	// collectionScans.nonTailable as the server reports it. The fixture also carries
+	// collectionScans.total 1200, which belongs to the sibling metric.
+	require.Equal(t, int64(900), m.Sum().DataPoints().At(0).IntValue())
+}
+
 func TestRecordQueryExecutorMissingSubdocument(t *testing.T) {
 	s := newQueryExecutorScraper(t)
 	errs := &scrapererror.ScrapeErrors{}
@@ -247,11 +338,12 @@ func TestRecordQueryExecutorMissingSubdocument(t *testing.T) {
 	s.recordQueryExecutorIndexKeysScanned(now, bson.M{}, errs)
 	s.recordQueryExecutorDocumentsScanned(now, bson.M{}, errs)
 	s.recordQueryExecutorCollectionScans(now, bson.M{}, errs)
+	s.recordQueryExecutorNonTailableCollectionScans(now, bson.M{}, errs)
 
 	var partial scrapererror.PartialScrapeError
 	require.ErrorAs(t, errs.Combine(), &partial)
-	// One failure per metric: index keys, documents, and collection scans.
-	require.Equal(t, 3, partial.Failed)
+	// One failure per metric: index keys, documents, collection scans and non-tailable scans.
+	require.Equal(t, 4, partial.Failed)
 	require.Equal(t, 0, s.mb.Emit().MetricCount())
 }
 
@@ -590,7 +682,7 @@ func TestRecordReplicaStatus(t *testing.T) {
 	errs := &scrapererror.ScrapeErrors{}
 	now := pcommon.NewTimestampFromTime(time.Now())
 
-	s.recordReplicaStatus(now, members, errs)
+	s.recordReplicaStatus(now, members, "rs0", errs)
 	require.NoError(t, errs.Combine())
 
 	m := findMetric(t, s.mb.Emit(), "mongodb.replica.status")
@@ -605,6 +697,14 @@ func TestRecordReplicaStatus(t *testing.T) {
 		state, ok := dps.At(i).Attributes().Get("mongodb.replica.state")
 		require.True(t, ok)
 		values[state.Str()] = dps.At(i).IntValue()
+	}
+	for i := 0; i < dps.Len(); i++ {
+		name, ok := dps.At(i).Attributes().Get("mongodb.replica.name")
+		require.True(t, ok)
+		require.Equal(t, "mongo-0:27017", name.Str(), "the name of the scraped member")
+		set, ok := dps.At(i).Attributes().Get("mongodb.replica_set.name")
+		require.True(t, ok)
+		require.Equal(t, "rs0", set.Str())
 	}
 	require.Equal(t, int64(1), values[metadata.AttributeMongodbReplicaStatePrimary.String()])
 	require.Equal(t, int64(0), values[metadata.AttributeMongodbReplicaStateSecondary.String()])
@@ -621,7 +721,7 @@ func TestRecordReplicaStatusWithoutSelf(t *testing.T) {
 	errs := &scrapererror.ScrapeErrors{}
 	now := pcommon.NewTimestampFromTime(time.Now())
 
-	s.recordReplicaStatus(now, bson.A{bson.D{bson.E{Key: replicaSetMemberStateKey, Value: int32(1)}}}, errs)
+	s.recordReplicaStatus(now, bson.A{bson.D{bson.E{Key: replicaSetMemberStateKey, Value: int32(1)}}}, "rs0", errs)
 
 	require.Error(t, errs.Combine())
 	require.Empty(t, metricNames(s.mb.Emit()))
@@ -886,4 +986,118 @@ func TestCollectReplicaSetMetricsDisabled(t *testing.T) {
 
 	require.NoError(t, errs.Combine())
 	require.Empty(t, metricNames(s.mb.Emit()))
+}
+
+// TestRecordFlushesPerSecond checks that the checkpoint count is read from the
+// serverStatus layout of each supported MongoDB version.
+func TestRecordFlushesPerSecond(t *testing.T) {
+	tests := []struct {
+		name  string
+		first bson.M
+		next  bson.M
+	}{
+		{
+			name: "mongodb 8.0 and later",
+			first: bson.M{"wiredTiger": bson.M{"checkpoint": bson.M{
+				"total succeed number of checkpoints": int64(10),
+			}}},
+			next: bson.M{"wiredTiger": bson.M{"checkpoint": bson.M{
+				"total succeed number of checkpoints": int64(30),
+			}}},
+		},
+		{
+			name: "mongodb 7.0 and earlier",
+			first: bson.M{"wiredTiger": bson.M{"transaction": bson.M{
+				"transaction checkpoints": int64(10),
+			}}},
+			next: bson.M{"wiredTiger": bson.M{"transaction": bson.M{
+				"transaction checkpoints": int64(30),
+			}}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := createDefaultConfig().(*Config)
+			cfg.MetricsBuilderConfig.Metrics.MongodbFlushesRate.Enabled = true
+			s := newMongodbScraper(receivertest.NewNopSettings(metadata.Type), cfg)
+			errs := &scrapererror.ScrapeErrors{}
+			start := time.Now()
+
+			s.recordFlushesPerSecond(pcommon.NewTimestampFromTime(start), tt.first, errs)
+			s.recordFlushesPerSecond(pcommon.NewTimestampFromTime(start.Add(10*time.Second)), tt.next, errs)
+			require.NoError(t, errs.Combine())
+
+			m := findMetric(t, s.mb.Emit(), "mongodb.flushes.rate")
+			require.Equal(t, 1, m.Gauge().DataPoints().Len())
+			// 20 checkpoints over 10 seconds.
+			require.InDelta(t, 2.0, m.Gauge().DataPoints().At(0).DoubleValue(), 1e-9)
+		})
+	}
+}
+
+// TestRecordFlushesPerSecondMissingCheckpointCount covers a server that reports
+// no checkpoint count, such as one not using WiredTiger.
+func TestRecordFlushesPerSecondMissingCheckpointCount(t *testing.T) {
+	cfg := createDefaultConfig().(*Config)
+	cfg.MetricsBuilderConfig.Metrics.MongodbFlushesRate.Enabled = true
+	s := newMongodbScraper(receivertest.NewNopSettings(metadata.Type), cfg)
+	errs := &scrapererror.ScrapeErrors{}
+
+	s.recordFlushesPerSecond(pcommon.NewTimestampFromTime(time.Now()), bson.M{"wiredTiger": bson.M{}}, errs)
+
+	var partial scrapererror.PartialScrapeError
+	require.ErrorAs(t, errs.Combine(), &partial)
+	require.Equal(t, 1, partial.Failed)
+	require.Equal(t, 0, s.mb.Emit().MetricCount())
+}
+
+func TestRecordReplicaSetPlannedDelay(t *testing.T) {
+	s := newReplicaSetScraper(t)
+	s.config.MetricsBuilderConfig.Metrics.MongodbReplicaSetDelayPlanned.Enabled = true
+	s.mb = metadata.NewMetricsBuilder(s.config.MetricsBuilderConfig, receivertest.NewNopSettings(metadata.Type))
+	config := bson.D{{Key: "members", Value: bson.A{
+		bson.D{{Key: "host", Value: "a:27017"}, {Key: "secondaryDelaySecs", Value: int64(0)}},
+		bson.D{{Key: "host", Value: "b:27017"}, {Key: "secondaryDelaySecs", Value: int64(3600)}},
+		bson.D{{Key: "host", Value: "c:27017"}, {Key: "slaveDelay", Value: int32(60)}},
+	}}}
+
+	s.recordReplicaSetPlannedDelay(pcommon.NewTimestampFromTime(time.Now()), config)
+
+	m := findMetric(t, s.mb.Emit(), "mongodb.replica_set.delay.planned")
+	got := map[string]int64{}
+	for i := 0; i < m.Gauge().DataPoints().Len(); i++ {
+		dp := m.Gauge().DataPoints().At(i)
+		host, _ := dp.Attributes().Get("mongodb.replica.name")
+		got[host.Str()] = dp.IntValue()
+	}
+	require.Equal(t, map[string]int64{"b:27017": 3600, "c:27017": 60}, got, "members without a delay are left out")
+}
+
+func TestRecordWTCacheSize(t *testing.T) {
+	s := newReplicaSetScraper(t)
+	s.config.MetricsBuilderConfig.Metrics.MongodbCacheSize.Enabled = true
+	s.mb = metadata.NewMetricsBuilder(s.config.MetricsBuilderConfig, receivertest.NewNopSettings(metadata.Type))
+	doc := bson.M{"wiredTiger": bson.M{"cache": bson.M{
+		"bytes currently in the cache":     int64(500),
+		"tracked dirty bytes in the cache": int32(20),
+		"maximum bytes configured":         int64(1000),
+	}}}
+	errs := &scrapererror.ScrapeErrors{}
+
+	s.recordWTCacheSize(pcommon.NewTimestampFromTime(time.Now()), doc, errs)
+	require.NoError(t, errs.Combine())
+
+	m := findMetric(t, s.mb.Emit(), "mongodb.cache.size")
+	got := map[string]int64{}
+	for i := 0; i < m.Gauge().DataPoints().Len(); i++ {
+		dp := m.Gauge().DataPoints().At(i)
+		kind, _ := dp.Attributes().Get("mongodb.cache.size.type")
+		got[kind.Str()] = dp.IntValue()
+	}
+	require.Equal(t, map[string]int64{"used": 500, "dirty": 20, "limit": 1000}, got)
+
+	// A server without the WiredTiger cache is a partial error, not a panic.
+	errs = &scrapererror.ScrapeErrors{}
+	s.recordWTCacheSize(pcommon.NewTimestampFromTime(time.Now()), bson.M{}, errs)
+	require.Error(t, errs.Combine())
 }

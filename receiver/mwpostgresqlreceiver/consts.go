@@ -46,7 +46,9 @@ const (
 
 const (
 	insufficientPrivilegeQuerySampleText = "<insufficient privilege>"
-	traceparentCarrierKey                = "traceparent"
+	// Prefix of the pg_stat_activity states "idle in transaction" and "idle in transaction (aborted)".
+	stateIdleInTransaction = "idle in transaction"
+	traceparentCarrierKey  = "traceparent"
 
 	// unknownDatabaseName stands in for db.namespace when a pg_stat_statements
 	// row cannot be resolved to a database. This happens when the row's dbid

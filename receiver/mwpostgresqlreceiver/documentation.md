@@ -285,6 +285,42 @@ Total wait time of the normalised timed events in nanaoseconds.
 | query_text | Text of a representative statement | Any Str | Recommended | - |
 | query_id | Hash code to identify identical normalized queries. | Any Str | Recommended | - |
 
+### postgresql.replica.delay.planned
+
+Delay the standby applies on purpose (recovery_min_apply_delay). Only on a server in recovery.
+
+| Unit | Metric Type | Value Type | Stability |
+| ---- | ----------- | ---------- | --------- |
+| s | Gauge | Double | Development |
+
+### postgresql.replica.lag
+
+Time a standby is behind its primary. 0 when the WAL receiver has replayed everything it received, otherwise the time since the last replayed transaction. Only on a server in recovery.
+
+| Unit | Metric Type | Value Type | Stability |
+| ---- | ----------- | ---------- | --------- |
+| s | Gauge | Double | Development |
+
+#### Attributes
+
+| Name | Description | Values | Requirement Level | Semantic Convention |
+| ---- | ----------- | ------ | ----------------- | ------------------- |
+| postgresql.replication.source | The sender a standby replicates from, as host:port. | Any Str | Recommended | - |
+
+### postgresql.replica.streaming
+
+1 when the WAL receiver of a standby streams from its primary, else 0. Only on a server in recovery, and left out when the role cannot read the receiver status (pg_read_all_stats, part of pg_monitor).
+
+| Unit | Metric Type | Value Type | Stability |
+| ---- | ----------- | ---------- | --------- |
+| 1 | Gauge | Int | Development |
+
+#### Attributes
+
+| Name | Description | Values | Requirement Level | Semantic Convention |
+| ---- | ----------- | ------ | ----------------- | ------------------- |
+| postgresql.replication.source | The sender a standby replicates from, as host:port. | Any Str | Recommended | - |
+
 ### postgresql.replication.data_delay
 
 The amount of data delayed in replication.
@@ -298,6 +334,22 @@ The amount of data delayed in replication.
 | Name | Description | Values | Requirement Level | Semantic Convention |
 | ---- | ----------- | ------ | ----------------- | ------------------- |
 | replication_client | The IP address of the client connected to this backend. If this field is "unix", it indicates either that the client is connected via a Unix socket. | Any Str | Recommended | - |
+
+### postgresql.replication.slot.retained
+
+WAL a replication slot keeps on disk, from its restart LSN to the current LSN (on a standby, the last received LSN).
+
+| Unit | Metric Type | Value Type | Stability |
+| ---- | ----------- | ---------- | --------- |
+| By | Gauge | Int | Development |
+
+#### Attributes
+
+| Name | Description | Values | Requirement Level | Semantic Convention |
+| ---- | ----------- | ------ | ----------------- | ------------------- |
+| postgresql.replication.slot.name | The name of the replication slot. | Any Str | Recommended | - |
+| postgresql.replication.slot.type | The type of the replication slot. | Str: ``physical``, ``logical`` | Recommended | - |
+| postgresql.replication.slot.active | Whether a connection is using the replication slot. | Any Bool | Recommended | - |
 
 ### postgresql.rollbacks
 
@@ -435,6 +487,14 @@ Size of TOAST table.
 | Unit | Metric Type | Value Type | Stability |
 | ---- | ----------- | ---------- | --------- |
 | By | Gauge | Int | Development |
+
+### postgresql.transaction_id.age
+
+Age of the oldest unfrozen transaction ID of the database (age(datfrozenxid)). Near 2 billion the server stops accepting writes.
+
+| Unit | Metric Type | Value Type | Stability |
+| ---- | ----------- | ---------- | --------- |
+| {transaction} | Gauge | Int | Development |
 
 ### postgresql.transactions.duration.max
 

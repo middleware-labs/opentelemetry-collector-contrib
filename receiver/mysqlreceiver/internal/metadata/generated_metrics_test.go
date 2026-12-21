@@ -97,6 +97,9 @@ func TestMetricsBuilder(t *testing.T) {
 			aggMap["mysql.sorts"] = mb.metricMysqlSorts.config.AggregationStrategy
 			aggMap["mysql.statement_event.count"] = mb.metricMysqlStatementEventCount.config.AggregationStrategy
 			aggMap["mysql.statement_event.wait.time"] = mb.metricMysqlStatementEventWaitTime.config.AggregationStrategy
+			aggMap["mysql.table.auto_increment.limit"] = mb.metricMysqlTableAutoIncrementLimit.config.AggregationStrategy
+			aggMap["mysql.table.auto_increment.usage"] = mb.metricMysqlTableAutoIncrementUsage.config.AggregationStrategy
+			aggMap["mysql.table.auto_increment.utilization"] = mb.metricMysqlTableAutoIncrementUtilization.config.AggregationStrategy
 			aggMap["mysql.table.average_row_length"] = mb.metricMysqlTableAverageRowLength.config.AggregationStrategy
 			aggMap["mysql.table.io.wait.count"] = mb.metricMysqlTableIoWaitCount.config.AggregationStrategy
 			aggMap["mysql.table.io.wait.time"] = mb.metricMysqlTableIoWaitTime.config.AggregationStrategy
@@ -189,6 +192,9 @@ func TestMetricsBuilder(t *testing.T) {
 				mb.RecordMysqlConnectionErrorsDataPoint(ts+1, "3", AttributeConnectionErrorInternal)
 				assert.Equal(t, 2, mb.metricMysqlConnectionErrors.data.Sum().DataPoints().Len())
 			}
+
+			allMetricsCount++
+			mb.RecordMysqlConnectionMaxDataPoint(ts, 1)
 			defaultMetricsCount++
 			allMetricsCount++
 			mb.RecordMysqlDoubleWritesDataPoint(ts, "1", AttributeDoubleWritesPagesWritten)
@@ -237,6 +243,9 @@ func TestMetricsBuilder(t *testing.T) {
 				mb.RecordMysqlInnodbDataFileIoDataPoint(ts+1, "3", AttributeDiskIoDirectionWrite)
 				assert.Equal(t, 2, mb.metricMysqlInnodbDataFileIo.data.Sum().DataPoints().Len())
 			}
+
+			allMetricsCount++
+			mb.RecordMysqlInnodbDeadlocksDataPoint(ts, 1)
 
 			allMetricsCount++
 			mb.RecordMysqlInnodbHistoryListLengthDataPoint(ts, 1)
@@ -404,11 +413,11 @@ func TestMetricsBuilder(t *testing.T) {
 			mb.RecordMysqlReplicaTempTableOpenDataPoint(ts, 1)
 
 			allMetricsCount++
-			mb.RecordMysqlReplicaThreadRunningDataPoint(ts, 1, AttributeMysqlReplicaThreadTypeIo, "mysql.replica.channel.name-val")
+			mb.RecordMysqlReplicaThreadRunningDataPoint(ts, 1, AttributeMysqlReplicaThreadTypeIo, "mysql.replica.channel.name-val", "mysql.replica.source.address-val")
 			if tt.name == "reaggregate_set" {
-				mb.RecordMysqlReplicaThreadRunningDataPoint(ts, 3, AttributeMysqlReplicaThreadTypeSQL, "mysql.replica.channel.name-val-2")
+				mb.RecordMysqlReplicaThreadRunningDataPoint(ts, 3, AttributeMysqlReplicaThreadTypeSQL, "mysql.replica.channel.name-val-2", "mysql.replica.source.address-val-2")
 				// a different timestamp is a different key: must not merge with the above.
-				mb.RecordMysqlReplicaThreadRunningDataPoint(ts+1, 3, AttributeMysqlReplicaThreadTypeSQL, "mysql.replica.channel.name-val-2")
+				mb.RecordMysqlReplicaThreadRunningDataPoint(ts+1, 3, AttributeMysqlReplicaThreadTypeSQL, "mysql.replica.channel.name-val-2", "mysql.replica.source.address-val-2")
 				assert.Equal(t, 2, mb.metricMysqlReplicaThreadRunning.data.Gauge().DataPoints().Len())
 			}
 
@@ -464,6 +473,33 @@ func TestMetricsBuilder(t *testing.T) {
 				// a different timestamp is a different key: must not merge with the above.
 				mb.RecordMysqlStatementEventWaitTimeDataPoint(ts+1, 3, "schema-val-2", "digest-val-2", "digest_text-val-2")
 				assert.Equal(t, 2, mb.metricMysqlStatementEventWaitTime.data.Sum().DataPoints().Len())
+			}
+
+			allMetricsCount++
+			mb.RecordMysqlTableAutoIncrementLimitDataPoint(ts, 1, "table_name-val", "schema-val", "mysql.column.name-val")
+			if tt.name == "reaggregate_set" {
+				mb.RecordMysqlTableAutoIncrementLimitDataPoint(ts, 3, "table_name-val-2", "schema-val-2", "mysql.column.name-val-2")
+				// a different timestamp is a different key: must not merge with the above.
+				mb.RecordMysqlTableAutoIncrementLimitDataPoint(ts+1, 3, "table_name-val-2", "schema-val-2", "mysql.column.name-val-2")
+				assert.Equal(t, 2, mb.metricMysqlTableAutoIncrementLimit.data.Gauge().DataPoints().Len())
+			}
+
+			allMetricsCount++
+			mb.RecordMysqlTableAutoIncrementUsageDataPoint(ts, 1, "table_name-val", "schema-val", "mysql.column.name-val")
+			if tt.name == "reaggregate_set" {
+				mb.RecordMysqlTableAutoIncrementUsageDataPoint(ts, 3, "table_name-val-2", "schema-val-2", "mysql.column.name-val-2")
+				// a different timestamp is a different key: must not merge with the above.
+				mb.RecordMysqlTableAutoIncrementUsageDataPoint(ts+1, 3, "table_name-val-2", "schema-val-2", "mysql.column.name-val-2")
+				assert.Equal(t, 2, mb.metricMysqlTableAutoIncrementUsage.data.Gauge().DataPoints().Len())
+			}
+
+			allMetricsCount++
+			mb.RecordMysqlTableAutoIncrementUtilizationDataPoint(ts, 1, "table_name-val", "schema-val", "mysql.column.name-val")
+			if tt.name == "reaggregate_set" {
+				mb.RecordMysqlTableAutoIncrementUtilizationDataPoint(ts, 3, "table_name-val-2", "schema-val-2", "mysql.column.name-val-2")
+				// a different timestamp is a different key: must not merge with the above.
+				mb.RecordMysqlTableAutoIncrementUtilizationDataPoint(ts+1, 3, "table_name-val-2", "schema-val-2", "mysql.column.name-val-2")
+				assert.Equal(t, 2, mb.metricMysqlTableAutoIncrementUtilization.data.Gauge().DataPoints().Len())
 			}
 
 			allMetricsCount++
@@ -625,6 +661,9 @@ func TestMetricsBuilder(t *testing.T) {
 				assert.Empty(t, mb.metricMysqlSorts.aggDataPoints)
 				assert.Empty(t, mb.metricMysqlStatementEventCount.aggDataPoints)
 				assert.Empty(t, mb.metricMysqlStatementEventWaitTime.aggDataPoints)
+				assert.Empty(t, mb.metricMysqlTableAutoIncrementLimit.aggDataPoints)
+				assert.Empty(t, mb.metricMysqlTableAutoIncrementUsage.aggDataPoints)
+				assert.Empty(t, mb.metricMysqlTableAutoIncrementUtilization.aggDataPoints)
 				assert.Empty(t, mb.metricMysqlTableAverageRowLength.aggDataPoints)
 				assert.Empty(t, mb.metricMysqlTableIoWaitCount.aggDataPoints)
 				assert.Empty(t, mb.metricMysqlTableIoWaitTime.aggDataPoints)
@@ -1028,6 +1067,18 @@ func TestMetricsBuilder(t *testing.T) {
 						_, ok := dp.Attributes().Get("error")
 						assert.False(t, ok)
 					}
+				case "mysql.connection.max":
+					assert.False(t, validatedMetrics["mysql.connection.max"], "Found a duplicate in the metrics slice: mysql.connection.max")
+					validatedMetrics["mysql.connection.max"] = true
+					assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+					assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
+					assert.Equal(t, "The configured maximum number of simultaneous client connections (max_connections).", mi.Description())
+					assert.Equal(t, "{connection}", mi.Unit())
+					dp := mi.Gauge().DataPoints().At(0)
+					assert.Equal(t, start, dp.StartTimestamp())
+					assert.Equal(t, ts, dp.Timestamp())
+					assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+					assert.Equal(t, int64(1), dp.IntValue())
 				case "mysql.double_writes":
 					if tt.name != "reaggregate_set" {
 						assert.False(t, validatedMetrics["mysql.double_writes"], "Found a duplicate in the metrics slice: mysql.double_writes")
@@ -1300,6 +1351,20 @@ func TestMetricsBuilder(t *testing.T) {
 						_, ok := dp.Attributes().Get("disk.io.direction")
 						assert.False(t, ok)
 					}
+				case "mysql.innodb.deadlocks":
+					assert.False(t, validatedMetrics["mysql.innodb.deadlocks"], "Found a duplicate in the metrics slice: mysql.innodb.deadlocks")
+					validatedMetrics["mysql.innodb.deadlocks"] = true
+					assert.Equal(t, pmetric.MetricTypeSum, mi.Type())
+					assert.Equal(t, 1, mi.Sum().DataPoints().Len())
+					assert.Equal(t, "The number of InnoDB deadlocks.", mi.Description())
+					assert.Equal(t, "{deadlock}", mi.Unit())
+					assert.True(t, mi.Sum().IsMonotonic())
+					assert.Equal(t, pmetric.AggregationTemporalityCumulative, mi.Sum().AggregationTemporality())
+					dp := mi.Sum().DataPoints().At(0)
+					assert.Equal(t, start, dp.StartTimestamp())
+					assert.Equal(t, ts, dp.Timestamp())
+					assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+					assert.Equal(t, int64(1), dp.IntValue())
 				case "mysql.innodb.history_list.length":
 					assert.False(t, validatedMetrics["mysql.innodb.history_list.length"], "Found a duplicate in the metrics slice: mysql.innodb.history_list.length")
 					validatedMetrics["mysql.innodb.history_list.length"] = true
@@ -2113,6 +2178,9 @@ func TestMetricsBuilder(t *testing.T) {
 						mysqlReplicaChannelNameAttrVal, ok := dp.Attributes().Get("mysql.replica.channel.name")
 						assert.True(t, ok)
 						assert.Equal(t, "mysql.replica.channel.name-val", mysqlReplicaChannelNameAttrVal.Str())
+						mysqlReplicaSourceAddressAttrVal, ok := dp.Attributes().Get("mysql.replica.source.address")
+						assert.True(t, ok)
+						assert.Equal(t, "mysql.replica.source.address-val", mysqlReplicaSourceAddressAttrVal.Str())
 					} else {
 						assert.False(t, validatedMetrics["mysql.replica.thread.running"], "Found a duplicate in the metrics slice: mysql.replica.thread.running")
 						validatedMetrics["mysql.replica.thread.running"] = true
@@ -2139,6 +2207,8 @@ func TestMetricsBuilder(t *testing.T) {
 						_, ok := dp.Attributes().Get("mysql.replica.thread.type")
 						assert.False(t, ok)
 						_, ok = dp.Attributes().Get("mysql.replica.channel.name")
+						assert.False(t, ok)
+						_, ok = dp.Attributes().Get("mysql.replica.source.address")
 						assert.False(t, ok)
 					}
 				case "mysql.replica.time_behind_source":
@@ -2432,6 +2502,162 @@ func TestMetricsBuilder(t *testing.T) {
 						_, ok = dp.Attributes().Get("digest")
 						assert.False(t, ok)
 						_, ok = dp.Attributes().Get("digest_text")
+						assert.False(t, ok)
+					}
+				case "mysql.table.auto_increment.limit":
+					if tt.name != "reaggregate_set" {
+						assert.False(t, validatedMetrics["mysql.table.auto_increment.limit"], "Found a duplicate in the metrics slice: mysql.table.auto_increment.limit")
+						validatedMetrics["mysql.table.auto_increment.limit"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, "The maximum value the auto_increment column can hold for a given table, based on its declared integer type and signedness. Reported as a double; values above 2^53 (the largest BIGINT UNSIGNED values) may be off by a small amount due to floating-point precision.", mi.Description())
+						assert.Equal(t, "1", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeDouble, dp.ValueType())
+						assert.InDelta(t, float64(1), dp.DoubleValue(), 0.01)
+						tableNameAttrVal, ok := dp.Attributes().Get("table")
+						assert.True(t, ok)
+						assert.Equal(t, "table_name-val", tableNameAttrVal.Str())
+						schemaAttrVal, ok := dp.Attributes().Get("schema")
+						assert.True(t, ok)
+						assert.Equal(t, "schema-val", schemaAttrVal.Str())
+						mysqlColumnNameAttrVal, ok := dp.Attributes().Get("mysql.column.name")
+						assert.True(t, ok)
+						assert.Equal(t, "mysql.column.name-val", mysqlColumnNameAttrVal.Str())
+					} else {
+						assert.False(t, validatedMetrics["mysql.table.auto_increment.limit"], "Found a duplicate in the metrics slice: mysql.table.auto_increment.limit")
+						validatedMetrics["mysql.table.auto_increment.limit"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						// 2 points: the merged one above, plus one with a different timestamp that must not have merged with it.
+						assert.Equal(t, 2, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, ts+1, mi.Gauge().DataPoints().At(1).Timestamp())
+						assert.Equal(t, "The maximum value the auto_increment column can hold for a given table, based on its declared integer type and signedness. Reported as a double; values above 2^53 (the largest BIGINT UNSIGNED values) may be off by a small amount due to floating-point precision.", mi.Description())
+						assert.Equal(t, "1", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeDouble, dp.ValueType())
+						switch aggMap["mysql.table.auto_increment.limit"] {
+						case "sum":
+							assert.InDelta(t, float64(4), dp.DoubleValue(), 0.01)
+						case "avg":
+							assert.InDelta(t, float64(2), dp.DoubleValue(), 0.01)
+						case "min":
+							assert.InDelta(t, float64(1), dp.DoubleValue(), 0.01)
+						case "max":
+							assert.InDelta(t, float64(3), dp.DoubleValue(), 0.01)
+						}
+						_, ok := dp.Attributes().Get("table")
+						assert.False(t, ok)
+						_, ok = dp.Attributes().Get("schema")
+						assert.False(t, ok)
+						_, ok = dp.Attributes().Get("mysql.column.name")
+						assert.False(t, ok)
+					}
+				case "mysql.table.auto_increment.usage":
+					if tt.name != "reaggregate_set" {
+						assert.False(t, validatedMetrics["mysql.table.auto_increment.usage"], "Found a duplicate in the metrics slice: mysql.table.auto_increment.usage")
+						validatedMetrics["mysql.table.auto_increment.usage"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, "The current auto_increment value for a given table. Reported as a double; values above 2^53 (the largest BIGINT UNSIGNED values) may be off by a small amount due to floating-point precision.", mi.Description())
+						assert.Equal(t, "1", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeDouble, dp.ValueType())
+						assert.InDelta(t, float64(1), dp.DoubleValue(), 0.01)
+						tableNameAttrVal, ok := dp.Attributes().Get("table")
+						assert.True(t, ok)
+						assert.Equal(t, "table_name-val", tableNameAttrVal.Str())
+						schemaAttrVal, ok := dp.Attributes().Get("schema")
+						assert.True(t, ok)
+						assert.Equal(t, "schema-val", schemaAttrVal.Str())
+						mysqlColumnNameAttrVal, ok := dp.Attributes().Get("mysql.column.name")
+						assert.True(t, ok)
+						assert.Equal(t, "mysql.column.name-val", mysqlColumnNameAttrVal.Str())
+					} else {
+						assert.False(t, validatedMetrics["mysql.table.auto_increment.usage"], "Found a duplicate in the metrics slice: mysql.table.auto_increment.usage")
+						validatedMetrics["mysql.table.auto_increment.usage"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						// 2 points: the merged one above, plus one with a different timestamp that must not have merged with it.
+						assert.Equal(t, 2, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, ts+1, mi.Gauge().DataPoints().At(1).Timestamp())
+						assert.Equal(t, "The current auto_increment value for a given table. Reported as a double; values above 2^53 (the largest BIGINT UNSIGNED values) may be off by a small amount due to floating-point precision.", mi.Description())
+						assert.Equal(t, "1", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeDouble, dp.ValueType())
+						switch aggMap["mysql.table.auto_increment.usage"] {
+						case "sum":
+							assert.InDelta(t, float64(4), dp.DoubleValue(), 0.01)
+						case "avg":
+							assert.InDelta(t, float64(2), dp.DoubleValue(), 0.01)
+						case "min":
+							assert.InDelta(t, float64(1), dp.DoubleValue(), 0.01)
+						case "max":
+							assert.InDelta(t, float64(3), dp.DoubleValue(), 0.01)
+						}
+						_, ok := dp.Attributes().Get("table")
+						assert.False(t, ok)
+						_, ok = dp.Attributes().Get("schema")
+						assert.False(t, ok)
+						_, ok = dp.Attributes().Get("mysql.column.name")
+						assert.False(t, ok)
+					}
+				case "mysql.table.auto_increment.utilization":
+					if tt.name != "reaggregate_set" {
+						assert.False(t, validatedMetrics["mysql.table.auto_increment.utilization"], "Found a duplicate in the metrics slice: mysql.table.auto_increment.utilization")
+						validatedMetrics["mysql.table.auto_increment.utilization"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, "The fraction of the auto_increment column's integer range currently in use for a given table, between 0 and 1.", mi.Description())
+						assert.Equal(t, "1", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeDouble, dp.ValueType())
+						assert.InDelta(t, float64(1), dp.DoubleValue(), 0.01)
+						tableNameAttrVal, ok := dp.Attributes().Get("table")
+						assert.True(t, ok)
+						assert.Equal(t, "table_name-val", tableNameAttrVal.Str())
+						schemaAttrVal, ok := dp.Attributes().Get("schema")
+						assert.True(t, ok)
+						assert.Equal(t, "schema-val", schemaAttrVal.Str())
+						mysqlColumnNameAttrVal, ok := dp.Attributes().Get("mysql.column.name")
+						assert.True(t, ok)
+						assert.Equal(t, "mysql.column.name-val", mysqlColumnNameAttrVal.Str())
+					} else {
+						assert.False(t, validatedMetrics["mysql.table.auto_increment.utilization"], "Found a duplicate in the metrics slice: mysql.table.auto_increment.utilization")
+						validatedMetrics["mysql.table.auto_increment.utilization"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						// 2 points: the merged one above, plus one with a different timestamp that must not have merged with it.
+						assert.Equal(t, 2, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, ts+1, mi.Gauge().DataPoints().At(1).Timestamp())
+						assert.Equal(t, "The fraction of the auto_increment column's integer range currently in use for a given table, between 0 and 1.", mi.Description())
+						assert.Equal(t, "1", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeDouble, dp.ValueType())
+						switch aggMap["mysql.table.auto_increment.utilization"] {
+						case "sum":
+							assert.InDelta(t, float64(4), dp.DoubleValue(), 0.01)
+						case "avg":
+							assert.InDelta(t, float64(2), dp.DoubleValue(), 0.01)
+						case "min":
+							assert.InDelta(t, float64(1), dp.DoubleValue(), 0.01)
+						case "max":
+							assert.InDelta(t, float64(3), dp.DoubleValue(), 0.01)
+						}
+						_, ok := dp.Attributes().Get("table")
+						assert.False(t, ok)
+						_, ok = dp.Attributes().Get("schema")
+						assert.False(t, ok)
+						_, ok = dp.Attributes().Get("mysql.column.name")
 						assert.False(t, ok)
 					}
 				case "mysql.table.average_row_length":

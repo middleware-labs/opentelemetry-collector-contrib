@@ -69,6 +69,7 @@ func TestMetricsBuilder(t *testing.T) {
 			aggMap := make(map[string]string) // contains the aggregation strategies for each metric name
 			aggMap["mongodb.assert.count"] = mb.metricMongodbAssertCount.config.AggregationStrategy
 			aggMap["mongodb.cache.operations"] = mb.metricMongodbCacheOperations.config.AggregationStrategy
+			aggMap["mongodb.cache.size"] = mb.metricMongodbCacheSize.config.AggregationStrategy
 			aggMap["mongodb.collection.count"] = mb.metricMongodbCollectionCount.config.AggregationStrategy
 			aggMap["mongodb.connection.count"] = mb.metricMongodbConnectionCount.config.AggregationStrategy
 			aggMap["mongodb.data.size"] = mb.metricMongodbDataSize.config.AggregationStrategy
@@ -85,10 +86,12 @@ func TestMetricsBuilder(t *testing.T) {
 			aggMap["mongodb.memory.usage"] = mb.metricMongodbMemoryUsage.config.AggregationStrategy
 			aggMap["mongodb.object.count"] = mb.metricMongodbObjectCount.config.AggregationStrategy
 			aggMap["mongodb.operation.count"] = mb.metricMongodbOperationCount.config.AggregationStrategy
+			aggMap["mongodb.operation.latency.count"] = mb.metricMongodbOperationLatencyCount.config.AggregationStrategy
 			aggMap["mongodb.operation.latency.time"] = mb.metricMongodbOperationLatencyTime.config.AggregationStrategy
 			aggMap["mongodb.operation.repl.count"] = mb.metricMongodbOperationReplCount.config.AggregationStrategy
 			aggMap["mongodb.operation.time"] = mb.metricMongodbOperationTime.config.AggregationStrategy
 			aggMap["mongodb.replica.status"] = mb.metricMongodbReplicaStatus.config.AggregationStrategy
+			aggMap["mongodb.replica_set.delay.planned"] = mb.metricMongodbReplicaSetDelayPlanned.config.AggregationStrategy
 			aggMap["mongodb.replica_set.headroom"] = mb.metricMongodbReplicaSetHeadroom.config.AggregationStrategy
 			aggMap["mongodb.replica_set.lag"] = mb.metricMongodbReplicaSetLag.config.AggregationStrategy
 			aggMap["mongodb.replica_set.member.count"] = mb.metricMongodbReplicaSetMemberCount.config.AggregationStrategy
@@ -126,6 +129,15 @@ func TestMetricsBuilder(t *testing.T) {
 				// a different timestamp is a different key: must not merge with the above.
 				mb.RecordMongodbCacheOperationsDataPoint(ts+1, 3, AttributeTypeMiss)
 				assert.Equal(t, 2, mb.metricMongodbCacheOperations.data.Sum().DataPoints().Len())
+			}
+
+			allMetricsCount++
+			mb.RecordMongodbCacheSizeDataPoint(ts, 1, AttributeMongodbCacheSizeTypeUsed)
+			if tt.name == "reaggregate_set" {
+				mb.RecordMongodbCacheSizeDataPoint(ts, 3, AttributeMongodbCacheSizeTypeDirty)
+				// a different timestamp is a different key: must not merge with the above.
+				mb.RecordMongodbCacheSizeDataPoint(ts+1, 3, AttributeMongodbCacheSizeTypeDirty)
+				assert.Equal(t, 2, mb.metricMongodbCacheSize.data.Gauge().DataPoints().Len())
 			}
 			defaultMetricsCount++
 			allMetricsCount++
@@ -312,12 +324,21 @@ func TestMetricsBuilder(t *testing.T) {
 			}
 
 			allMetricsCount++
+			mb.RecordMongodbOperationLatencyCountDataPoint(ts, 1, AttributeOperationLatencyRead)
+			if tt.name == "reaggregate_set" {
+				mb.RecordMongodbOperationLatencyCountDataPoint(ts, 3, AttributeOperationLatencyWrite)
+				// a different timestamp is a different key: must not merge with the above.
+				mb.RecordMongodbOperationLatencyCountDataPoint(ts+1, 3, AttributeOperationLatencyWrite)
+				assert.Equal(t, 2, mb.metricMongodbOperationLatencyCount.data.Sum().DataPoints().Len())
+			}
+
+			allMetricsCount++
 			mb.RecordMongodbOperationLatencyTimeDataPoint(ts, 1, AttributeOperationLatencyRead)
 			if tt.name == "reaggregate_set" {
 				mb.RecordMongodbOperationLatencyTimeDataPoint(ts, 3, AttributeOperationLatencyWrite)
 				// a different timestamp is a different key: must not merge with the above.
 				mb.RecordMongodbOperationLatencyTimeDataPoint(ts+1, 3, AttributeOperationLatencyWrite)
-				assert.Equal(t, 2, mb.metricMongodbOperationLatencyTime.data.Gauge().DataPoints().Len())
+				assert.Equal(t, 2, mb.metricMongodbOperationLatencyTime.data.Sum().DataPoints().Len())
 			}
 
 			allMetricsCount++
@@ -357,6 +378,9 @@ func TestMetricsBuilder(t *testing.T) {
 			mb.RecordMongodbQueryExecutorCollectionScanCountDataPoint(ts, 1)
 
 			allMetricsCount++
+			mb.RecordMongodbQueryExecutorCollectionScanNonTailableCountDataPoint(ts, 1)
+
+			allMetricsCount++
 			mb.RecordMongodbQueryExecutorDocumentScannedCountDataPoint(ts, 1)
 
 			allMetricsCount++
@@ -381,12 +405,21 @@ func TestMetricsBuilder(t *testing.T) {
 			mb.RecordMongodbReplUpdatesPerSecDataPoint(ts, 1)
 
 			allMetricsCount++
-			mb.RecordMongodbReplicaStatusDataPoint(ts, 1, AttributeMongodbReplicaStateStartup)
+			mb.RecordMongodbReplicaStatusDataPoint(ts, 1, AttributeMongodbReplicaStateStartup, "mongodb.replica.name-val", "mongodb.replica_set.name-val")
 			if tt.name == "reaggregate_set" {
-				mb.RecordMongodbReplicaStatusDataPoint(ts, 3, AttributeMongodbReplicaStatePrimary)
+				mb.RecordMongodbReplicaStatusDataPoint(ts, 3, AttributeMongodbReplicaStatePrimary, "mongodb.replica.name-val-2", "mongodb.replica_set.name-val-2")
 				// a different timestamp is a different key: must not merge with the above.
-				mb.RecordMongodbReplicaStatusDataPoint(ts+1, 3, AttributeMongodbReplicaStatePrimary)
+				mb.RecordMongodbReplicaStatusDataPoint(ts+1, 3, AttributeMongodbReplicaStatePrimary, "mongodb.replica.name-val-2", "mongodb.replica_set.name-val-2")
 				assert.Equal(t, 2, mb.metricMongodbReplicaStatus.data.Sum().DataPoints().Len())
+			}
+
+			allMetricsCount++
+			mb.RecordMongodbReplicaSetDelayPlannedDataPoint(ts, 1, "mongodb.replica.name-val")
+			if tt.name == "reaggregate_set" {
+				mb.RecordMongodbReplicaSetDelayPlannedDataPoint(ts, 3, "mongodb.replica.name-val-2")
+				// a different timestamp is a different key: must not merge with the above.
+				mb.RecordMongodbReplicaSetDelayPlannedDataPoint(ts+1, 3, "mongodb.replica.name-val-2")
+				assert.Equal(t, 2, mb.metricMongodbReplicaSetDelayPlanned.data.Gauge().DataPoints().Len())
 			}
 
 			allMetricsCount++
@@ -479,6 +512,7 @@ func TestMetricsBuilder(t *testing.T) {
 			if tt.name == "reaggregate_set" {
 				assert.Empty(t, mb.metricMongodbAssertCount.aggDataPoints)
 				assert.Empty(t, mb.metricMongodbCacheOperations.aggDataPoints)
+				assert.Empty(t, mb.metricMongodbCacheSize.aggDataPoints)
 				assert.Empty(t, mb.metricMongodbCollectionCount.aggDataPoints)
 				assert.Empty(t, mb.metricMongodbConnectionCount.aggDataPoints)
 				assert.Empty(t, mb.metricMongodbDataSize.aggDataPoints)
@@ -495,10 +529,12 @@ func TestMetricsBuilder(t *testing.T) {
 				assert.Empty(t, mb.metricMongodbMemoryUsage.aggDataPoints)
 				assert.Empty(t, mb.metricMongodbObjectCount.aggDataPoints)
 				assert.Empty(t, mb.metricMongodbOperationCount.aggDataPoints)
+				assert.Empty(t, mb.metricMongodbOperationLatencyCount.aggDataPoints)
 				assert.Empty(t, mb.metricMongodbOperationLatencyTime.aggDataPoints)
 				assert.Empty(t, mb.metricMongodbOperationReplCount.aggDataPoints)
 				assert.Empty(t, mb.metricMongodbOperationTime.aggDataPoints)
 				assert.Empty(t, mb.metricMongodbReplicaStatus.aggDataPoints)
+				assert.Empty(t, mb.metricMongodbReplicaSetDelayPlanned.aggDataPoints)
 				assert.Empty(t, mb.metricMongodbReplicaSetHeadroom.aggDataPoints)
 				assert.Empty(t, mb.metricMongodbReplicaSetLag.aggDataPoints)
 				assert.Empty(t, mb.metricMongodbReplicaSetMemberCount.aggDataPoints)
@@ -650,6 +686,48 @@ func TestMetricsBuilder(t *testing.T) {
 							assert.Equal(t, int64(3), dp.IntValue())
 						}
 						_, ok := dp.Attributes().Get("type")
+						assert.False(t, ok)
+					}
+				case "mongodb.cache.size":
+					if tt.name != "reaggregate_set" {
+						assert.False(t, validatedMetrics["mongodb.cache.size"], "Found a duplicate in the metrics slice: mongodb.cache.size")
+						validatedMetrics["mongodb.cache.size"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, "Size of the WiredTiger cache in bytes, as currently used, as dirty data and as the configured limit.", mi.Description())
+						assert.Equal(t, "By", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+						assert.Equal(t, int64(1), dp.IntValue())
+						mongodbCacheSizeTypeAttrVal, ok := dp.Attributes().Get("mongodb.cache.size.type")
+						assert.True(t, ok)
+						assert.Equal(t, "used", mongodbCacheSizeTypeAttrVal.Str())
+					} else {
+						assert.False(t, validatedMetrics["mongodb.cache.size"], "Found a duplicate in the metrics slice: mongodb.cache.size")
+						validatedMetrics["mongodb.cache.size"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						// 2 points: the merged one above, plus one with a different timestamp that must not have merged with it.
+						assert.Equal(t, 2, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, ts+1, mi.Gauge().DataPoints().At(1).Timestamp())
+						assert.Equal(t, "Size of the WiredTiger cache in bytes, as currently used, as dirty data and as the configured limit.", mi.Description())
+						assert.Equal(t, "By", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+						switch aggMap["mongodb.cache.size"] {
+						case "sum":
+							assert.Equal(t, int64(4), dp.IntValue())
+						case "avg":
+							assert.Equal(t, int64(2), dp.IntValue())
+						case "min":
+							assert.Equal(t, int64(1), dp.IntValue())
+						case "max":
+							assert.Equal(t, int64(3), dp.IntValue())
+						}
+						_, ok := dp.Attributes().Get("mongodb.cache.size.type")
 						assert.False(t, ok)
 					}
 				case "mongodb.collection.count":
@@ -1618,15 +1696,63 @@ func TestMetricsBuilder(t *testing.T) {
 						_, ok := dp.Attributes().Get("operation")
 						assert.False(t, ok)
 					}
+				case "mongodb.operation.latency.count":
+					if tt.name != "reaggregate_set" {
+						assert.False(t, validatedMetrics["mongodb.operation.latency.count"], "Found a duplicate in the metrics slice: mongodb.operation.latency.count")
+						validatedMetrics["mongodb.operation.latency.count"] = true
+						assert.Equal(t, pmetric.MetricTypeSum, mi.Type())
+						assert.Equal(t, 1, mi.Sum().DataPoints().Len())
+						assert.Equal(t, "The number of operations included in the operation latency statistics.", mi.Description())
+						assert.Equal(t, "{operation}", mi.Unit())
+						assert.True(t, mi.Sum().IsMonotonic())
+						assert.Equal(t, pmetric.AggregationTemporalityCumulative, mi.Sum().AggregationTemporality())
+						dp := mi.Sum().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+						assert.Equal(t, int64(1), dp.IntValue())
+						operationLatencyAttrVal, ok := dp.Attributes().Get("operation")
+						assert.True(t, ok)
+						assert.Equal(t, "read", operationLatencyAttrVal.Str())
+					} else {
+						assert.False(t, validatedMetrics["mongodb.operation.latency.count"], "Found a duplicate in the metrics slice: mongodb.operation.latency.count")
+						validatedMetrics["mongodb.operation.latency.count"] = true
+						assert.Equal(t, pmetric.MetricTypeSum, mi.Type())
+						// 2 points: the merged one above, plus one with a different timestamp that must not have merged with it.
+						assert.Equal(t, 2, mi.Sum().DataPoints().Len())
+						assert.Equal(t, ts+1, mi.Sum().DataPoints().At(1).Timestamp())
+						assert.Equal(t, "The number of operations included in the operation latency statistics.", mi.Description())
+						assert.Equal(t, "{operation}", mi.Unit())
+						assert.True(t, mi.Sum().IsMonotonic())
+						assert.Equal(t, pmetric.AggregationTemporalityCumulative, mi.Sum().AggregationTemporality())
+						dp := mi.Sum().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+						switch aggMap["mongodb.operation.latency.count"] {
+						case "sum":
+							assert.Equal(t, int64(4), dp.IntValue())
+						case "avg":
+							assert.Equal(t, int64(2), dp.IntValue())
+						case "min":
+							assert.Equal(t, int64(1), dp.IntValue())
+						case "max":
+							assert.Equal(t, int64(3), dp.IntValue())
+						}
+						_, ok := dp.Attributes().Get("operation")
+						assert.False(t, ok)
+					}
 				case "mongodb.operation.latency.time":
 					if tt.name != "reaggregate_set" {
 						assert.False(t, validatedMetrics["mongodb.operation.latency.time"], "Found a duplicate in the metrics slice: mongodb.operation.latency.time")
 						validatedMetrics["mongodb.operation.latency.time"] = true
-						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
-						assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
-						assert.Equal(t, "The latency of operations.", mi.Description())
+						assert.Equal(t, pmetric.MetricTypeSum, mi.Type())
+						assert.Equal(t, 1, mi.Sum().DataPoints().Len())
+						assert.Equal(t, "Cumulative latency of operations.", mi.Description())
 						assert.Equal(t, "us", mi.Unit())
-						dp := mi.Gauge().DataPoints().At(0)
+						assert.True(t, mi.Sum().IsMonotonic())
+						assert.Equal(t, pmetric.AggregationTemporalityCumulative, mi.Sum().AggregationTemporality())
+						dp := mi.Sum().DataPoints().At(0)
 						assert.Equal(t, start, dp.StartTimestamp())
 						assert.Equal(t, ts, dp.Timestamp())
 						assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
@@ -1637,13 +1763,15 @@ func TestMetricsBuilder(t *testing.T) {
 					} else {
 						assert.False(t, validatedMetrics["mongodb.operation.latency.time"], "Found a duplicate in the metrics slice: mongodb.operation.latency.time")
 						validatedMetrics["mongodb.operation.latency.time"] = true
-						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						assert.Equal(t, pmetric.MetricTypeSum, mi.Type())
 						// 2 points: the merged one above, plus one with a different timestamp that must not have merged with it.
-						assert.Equal(t, 2, mi.Gauge().DataPoints().Len())
-						assert.Equal(t, ts+1, mi.Gauge().DataPoints().At(1).Timestamp())
-						assert.Equal(t, "The latency of operations.", mi.Description())
+						assert.Equal(t, 2, mi.Sum().DataPoints().Len())
+						assert.Equal(t, ts+1, mi.Sum().DataPoints().At(1).Timestamp())
+						assert.Equal(t, "Cumulative latency of operations.", mi.Description())
 						assert.Equal(t, "us", mi.Unit())
-						dp := mi.Gauge().DataPoints().At(0)
+						assert.True(t, mi.Sum().IsMonotonic())
+						assert.Equal(t, pmetric.AggregationTemporalityCumulative, mi.Sum().AggregationTemporality())
+						dp := mi.Sum().DataPoints().At(0)
 						assert.Equal(t, start, dp.StartTimestamp())
 						assert.Equal(t, ts, dp.Timestamp())
 						assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
@@ -1832,6 +1960,20 @@ func TestMetricsBuilder(t *testing.T) {
 					assert.Equal(t, ts, dp.Timestamp())
 					assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
 					assert.Equal(t, int64(1), dp.IntValue())
+				case "mongodb.query_executor.collection_scan.non_tailable.count":
+					assert.False(t, validatedMetrics["mongodb.query_executor.collection_scan.non_tailable.count"], "Found a duplicate in the metrics slice: mongodb.query_executor.collection_scan.non_tailable.count")
+					validatedMetrics["mongodb.query_executor.collection_scan.non_tailable.count"] = true
+					assert.Equal(t, pmetric.MetricTypeSum, mi.Type())
+					assert.Equal(t, 1, mi.Sum().DataPoints().Len())
+					assert.Equal(t, "The number of queries that performed a collection scan without a tailable cursor.", mi.Description())
+					assert.Equal(t, "{query}", mi.Unit())
+					assert.True(t, mi.Sum().IsMonotonic())
+					assert.Equal(t, pmetric.AggregationTemporalityCumulative, mi.Sum().AggregationTemporality())
+					dp := mi.Sum().DataPoints().At(0)
+					assert.Equal(t, start, dp.StartTimestamp())
+					assert.Equal(t, ts, dp.Timestamp())
+					assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+					assert.Equal(t, int64(1), dp.IntValue())
 				case "mongodb.query_executor.document.scanned.count":
 					assert.False(t, validatedMetrics["mongodb.query_executor.document.scanned.count"], "Found a duplicate in the metrics slice: mongodb.query_executor.document.scanned.count")
 					validatedMetrics["mongodb.query_executor.document.scanned.count"] = true
@@ -1950,6 +2092,12 @@ func TestMetricsBuilder(t *testing.T) {
 						mongodbReplicaStateAttrVal, ok := dp.Attributes().Get("mongodb.replica.state")
 						assert.True(t, ok)
 						assert.Equal(t, "startup", mongodbReplicaStateAttrVal.Str())
+						mongodbReplicaNameAttrVal, ok := dp.Attributes().Get("mongodb.replica.name")
+						assert.True(t, ok)
+						assert.Equal(t, "mongodb.replica.name-val", mongodbReplicaNameAttrVal.Str())
+						mongodbReplicaSetNameAttrVal, ok := dp.Attributes().Get("mongodb.replica_set.name")
+						assert.True(t, ok)
+						assert.Equal(t, "mongodb.replica_set.name-val", mongodbReplicaSetNameAttrVal.Str())
 					} else {
 						assert.False(t, validatedMetrics["mongodb.replica.status"], "Found a duplicate in the metrics slice: mongodb.replica.status")
 						validatedMetrics["mongodb.replica.status"] = true
@@ -1976,6 +2124,52 @@ func TestMetricsBuilder(t *testing.T) {
 							assert.Equal(t, int64(3), dp.IntValue())
 						}
 						_, ok := dp.Attributes().Get("mongodb.replica.state")
+						assert.False(t, ok)
+						_, ok = dp.Attributes().Get("mongodb.replica.name")
+						assert.False(t, ok)
+						_, ok = dp.Attributes().Get("mongodb.replica_set.name")
+						assert.False(t, ok)
+					}
+				case "mongodb.replica_set.delay.planned":
+					if tt.name != "reaggregate_set" {
+						assert.False(t, validatedMetrics["mongodb.replica_set.delay.planned"], "Found a duplicate in the metrics slice: mongodb.replica_set.delay.planned")
+						validatedMetrics["mongodb.replica_set.delay.planned"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, "The delay a replica set member applies on purpose (secondaryDelaySecs). Reported by the primary, only for members with a delay.", mi.Description())
+						assert.Equal(t, "s", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+						assert.Equal(t, int64(1), dp.IntValue())
+						mongodbReplicaNameAttrVal, ok := dp.Attributes().Get("mongodb.replica.name")
+						assert.True(t, ok)
+						assert.Equal(t, "mongodb.replica.name-val", mongodbReplicaNameAttrVal.Str())
+					} else {
+						assert.False(t, validatedMetrics["mongodb.replica_set.delay.planned"], "Found a duplicate in the metrics slice: mongodb.replica_set.delay.planned")
+						validatedMetrics["mongodb.replica_set.delay.planned"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						// 2 points: the merged one above, plus one with a different timestamp that must not have merged with it.
+						assert.Equal(t, 2, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, ts+1, mi.Gauge().DataPoints().At(1).Timestamp())
+						assert.Equal(t, "The delay a replica set member applies on purpose (secondaryDelaySecs). Reported by the primary, only for members with a delay.", mi.Description())
+						assert.Equal(t, "s", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+						switch aggMap["mongodb.replica_set.delay.planned"] {
+						case "sum":
+							assert.Equal(t, int64(4), dp.IntValue())
+						case "avg":
+							assert.Equal(t, int64(2), dp.IntValue())
+						case "min":
+							assert.Equal(t, int64(1), dp.IntValue())
+						case "max":
+							assert.Equal(t, int64(3), dp.IntValue())
+						}
+						_, ok := dp.Attributes().Get("mongodb.replica.name")
 						assert.False(t, ok)
 					}
 				case "mongodb.replica_set.headroom":

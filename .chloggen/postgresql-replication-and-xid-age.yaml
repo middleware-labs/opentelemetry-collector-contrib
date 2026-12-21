@@ -1,0 +1,37 @@
+# Use this changelog template to create an entry for release notes.
+
+# One of 'breaking', 'deprecation', 'new_component', 'enhancement', 'bug_fix'
+change_type: enhancement
+
+# The name of the component, or a single word describing the area of concern, (e.g. receiver/filelog)
+component: receiver/postgresql
+
+# A brief description of the change.  Surround your text with quotes ("") if it needs to start with a backtick (`).
+note: "Add replica lag, planned delay and streaming state, replication slot retention and transaction ID age metrics."
+
+# Mandatory: One or more tracking issues related to the change. You can use the PR number here if no issue exists.
+issues: [159]
+
+# (Optional) One or more lines of additional information to render under the primary note.
+# These lines will be padded with 2 spaces and then inserted directly into the document.
+# Use pipe (|) for multiline entries.
+subtext: |
+  Middleware fork. On by default: `postgresql.replica.lag`, `postgresql.replica.delay.planned` and `postgresql.replica.streaming`
+  (standbys only, with the `postgresql.replication.source` host:port read from `primary_conninfo`), `postgresql.replication.slot.retained`
+  (per slot, with its name, type and whether it is active) and `postgresql.transaction_id.age` (`age(datfrozenxid)` of every database,
+  templates included). Each group is one catalog query on the maintenance connection, skipped when its metrics are off.
+  `postgresql.replica.streaming` is left out when the role cannot read the WAL receiver status (`pg_read_all_stats`, part of
+  `pg_monitor`), rather than reported as 0.
+  `postgresql.transactions.duration.max` and `.sum` now also count sessions idle in a transaction, which hold locks and stop
+  vacuum like running ones, so one transaction left open raises the max.
+  Query samples of sessions that are blocked or idle in a transaction are now sent on every scrape, not only when first seen,
+  so how long they hold others up stays visible.
+
+# If your change doesn't affect end users or the exported elements of any package,
+# you should instead start your pull request title with [chore] or use the "Skip Changelog" label.
+# Optional: The change log or logs in which this entry should be included.
+# e.g. '[user]' or '[user, api]'
+# Include 'user' if the change is relevant to end users.
+# Include 'api' if there is a change to a library API.
+# Default: '[user]'
+change_logs: [user]

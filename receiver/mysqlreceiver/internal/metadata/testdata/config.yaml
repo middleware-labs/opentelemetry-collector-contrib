@@ -28,6 +28,8 @@ all_set:
     mysql.connection.errors:
       enabled: true
       attributes: ["error"]
+    mysql.connection.max:
+      enabled: true
     mysql.double_writes:
       enabled: true
       attributes: ["kind"]
@@ -45,6 +47,8 @@ all_set:
     mysql.innodb.data_file.io:
       enabled: true
       attributes: ["disk.io.direction"]
+    mysql.innodb.deadlocks:
+      enabled: true
     mysql.innodb.history_list.length:
       enabled: true
     mysql.innodb.operation.pending:
@@ -121,7 +125,7 @@ all_set:
       enabled: true
     mysql.replica.thread.running:
       enabled: true
-      attributes: ["mysql.replica.thread.type","mysql.replica.channel.name"]
+      attributes: ["mysql.replica.thread.type","mysql.replica.channel.name","mysql.replica.source.address"]
     mysql.replica.time_behind_source:
       enabled: true
     mysql.row_locks:
@@ -143,6 +147,15 @@ all_set:
     mysql.statement_event.wait.time:
       enabled: true
       attributes: ["schema","digest","digest_text"]
+    mysql.table.auto_increment.limit:
+      enabled: true
+      attributes: ["table","schema","mysql.column.name"]
+    mysql.table.auto_increment.usage:
+      enabled: true
+      attributes: ["table","schema","mysql.column.name"]
+    mysql.table.auto_increment.utilization:
+      enabled: true
+      attributes: ["table","schema","mysql.column.name"]
     mysql.table.average_row_length:
       enabled: true
       attributes: ["table","schema"]
@@ -238,6 +251,8 @@ reaggregate_set:
     mysql.connection.errors:
       enabled: true
       attributes: []
+    mysql.connection.max:
+      enabled: true
     mysql.double_writes:
       enabled: true
       attributes: []
@@ -255,6 +270,8 @@ reaggregate_set:
     mysql.innodb.data_file.io:
       enabled: true
       attributes: []
+    mysql.innodb.deadlocks:
+      enabled: true
     mysql.innodb.history_list.length:
       enabled: true
     mysql.innodb.operation.pending:
@@ -351,6 +368,15 @@ reaggregate_set:
       enabled: true
       attributes: []
     mysql.statement_event.wait.time:
+      enabled: true
+      attributes: []
+    mysql.table.auto_increment.limit:
+      enabled: true
+      attributes: []
+    mysql.table.auto_increment.usage:
+      enabled: true
+      attributes: []
+    mysql.table.auto_increment.utilization:
       enabled: true
       attributes: []
     mysql.table.average_row_length:
@@ -448,6 +474,8 @@ none_set:
     mysql.connection.errors:
       enabled: false
       attributes: ["error"]
+    mysql.connection.max:
+      enabled: false
     mysql.double_writes:
       enabled: false
       attributes: ["kind"]
@@ -465,6 +493,8 @@ none_set:
     mysql.innodb.data_file.io:
       enabled: false
       attributes: ["disk.io.direction"]
+    mysql.innodb.deadlocks:
+      enabled: false
     mysql.innodb.history_list.length:
       enabled: false
     mysql.innodb.operation.pending:
@@ -541,7 +571,7 @@ none_set:
       enabled: false
     mysql.replica.thread.running:
       enabled: false
-      attributes: ["mysql.replica.thread.type","mysql.replica.channel.name"]
+      attributes: ["mysql.replica.thread.type","mysql.replica.channel.name","mysql.replica.source.address"]
     mysql.replica.time_behind_source:
       enabled: false
     mysql.row_locks:
@@ -563,6 +593,15 @@ none_set:
     mysql.statement_event.wait.time:
       enabled: false
       attributes: ["schema","digest","digest_text"]
+    mysql.table.auto_increment.limit:
+      enabled: false
+      attributes: ["table","schema","mysql.column.name"]
+    mysql.table.auto_increment.usage:
+      enabled: false
+      attributes: ["table","schema","mysql.column.name"]
+    mysql.table.auto_increment.utilization:
+      enabled: false
+      attributes: ["table","schema","mysql.column.name"]
     mysql.table.average_row_length:
       enabled: false
       attributes: ["table","schema"]

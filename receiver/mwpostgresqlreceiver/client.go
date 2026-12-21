@@ -195,6 +195,9 @@ type client interface {
 	getReplicationStats(ctx context.Context) ([]replicationStats, error)
 	getLatestWalAgeSeconds(ctx context.Context) (int64, error)
 	getMaxConnections(ctx context.Context) (int64, error)
+	getReplicaState(ctx context.Context) (*replicaState, error)
+	getReplicationSlots(ctx context.Context) ([]replicationSlot, error)
+	getTransactionIDAges(ctx context.Context) (map[databaseName]int64, error)
 	getIndexStats(ctx context.Context, database string) (map[indexIdentifer]indexStat, error)
 	getFunctionStats(ctx context.Context, database string) (map[functionIdentifer]functionStat, error)
 	getActiveConnections(ctx context.Context) (int64, error)
@@ -1091,12 +1094,14 @@ func (c *postgreSQLClient) getWALStats(ctx context.Context) (int64, int64, error
 	return count, size, nil
 }
 
+// getTransactionsStats measures every open transaction. One that is idle in between its statements
+// holds its locks and stops vacuum like a running one.
 func (c *postgreSQLClient) getTransactionsStats(ctx context.Context) (float64, float64, error) {
 	query := `SELECT
 		coalesce(max(EXTRACT(EPOCH FROM (now() - xact_start))), 0) * 1000,
 		coalesce(sum(EXTRACT(EPOCH FROM (now() - xact_start))), 0) * 1000
 		FROM pg_stat_activity
-		WHERE state = 'active';`
+		WHERE state <> 'idle';`
 	row := c.client.QueryRowContext(ctx, query)
 	var maxDuration, sumDuration float64
 	if err := row.Scan(&maxDuration, &sumDuration); err != nil {
@@ -1279,6 +1284,188 @@ func (c *postgreSQLClient) getMaxConnections(ctx context.Context) (int64, error)
 	var maxConns int64
 	err := row.Scan(&maxConns)
 	return maxConns, err
+}
+
+// replicaState is what a server in recovery knows about its own replication.
+type replicaState struct {
+	// source is "host:port" of the sender, empty when it cannot be told.
+	source    string
+	streaming bool
+	// hasStreaming is false when the role cannot see the WAL receiver's status: without
+	// pg_read_all_stats, pg_stat_wal_receiver shows only the pid and nulls every other column.
+	hasStreaming  bool
+	lagSeconds    float64
+	hasLag        bool
+	plannedDelayS float64
+}
+
+// getReplicaState returns nil on a server that is not in recovery. One query:
+// the WAL receiver row is left-joined, so a standby that lost its primary (no
+// row) still reports its state.
+func (c *postgreSQLClient) getReplicaState(ctx context.Context) (*replicaState, error) {
+	// pg_last_xact_replay_timestamp() is null until the first replayed commit;
+	// then the lag is only known when everything received is replayed.
+	// Reading pg_stat_wal_receiver sender_host/port and the primary_conninfo setting needs pg_monitor.
+	query := `SELECT
+		pg_is_in_recovery(),
+		w.pid IS NOT NULL,
+		w.status,
+		coalesce(w.sender_host, ''),
+		coalesce(w.sender_port, 0),
+		coalesce(pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn(), false),
+		EXTRACT(EPOCH FROM (now() - pg_last_xact_replay_timestamp()))::float8,
+		coalesce((SELECT setting::float8 / 1000 FROM pg_settings WHERE name = 'recovery_min_apply_delay'), 0),
+		coalesce((SELECT setting FROM pg_settings WHERE name = 'primary_conninfo'), '')
+	FROM (SELECT 1) AS one LEFT JOIN pg_stat_wal_receiver w ON true`
+	var (
+		inRecovery, hasReceiver, caughtUp bool
+		status                            sql.NullString
+		senderHost, conninfo              string
+		senderPort                        int64
+		sinceReplay                       sql.NullFloat64
+		plannedDelay                      float64
+	)
+	err := c.client.QueryRowContext(ctx, query).Scan(&inRecovery, &hasReceiver, &status, &senderHost, &senderPort, &caughtUp, &sinceReplay, &plannedDelay, &conninfo)
+	if err != nil {
+		return nil, fmt.Errorf("unable to query replica state: %w", err)
+	}
+	if !inRecovery {
+		return nil, nil
+	}
+	state := &replicaState{
+		streaming:     status.String == "streaming",
+		hasStreaming:  !hasReceiver || status.Valid,
+		plannedDelayS: plannedDelay,
+	}
+	switch {
+	case senderHost != "":
+		state.source = net.JoinHostPort(senderHost, strconv.FormatInt(senderPort, 10))
+	default:
+		state.source = primaryConninfoSource(conninfo)
+	}
+	switch {
+	case hasReceiver && caughtUp:
+		state.lagSeconds, state.hasLag = 0, true
+	case sinceReplay.Valid:
+		state.lagSeconds, state.hasLag = math.Max(sinceReplay.Float64, 0), true
+	}
+	return state, nil
+}
+
+// primaryConninfoSource returns "host:port" from a primary_conninfo value and
+// nothing else: the string can hold a password, so no other part leaves here.
+func primaryConninfoSource(conninfo string) string {
+	if strings.HasPrefix(conninfo, "postgres://") || strings.HasPrefix(conninfo, "postgresql://") {
+		converted, err := pq.ParseURL(conninfo)
+		if err != nil {
+			return ""
+		}
+		conninfo = converted
+	}
+	host, port := "", "5432"
+	for _, pair := range splitConninfo(conninfo) {
+		switch pair[0] {
+		case "host", "hostaddr":
+			if host == "" || pair[0] == "host" {
+				host = strings.Split(pair[1], ",")[0]
+			}
+		case "port":
+			port = strings.Split(pair[1], ",")[0]
+		}
+	}
+	if host == "" {
+		return ""
+	}
+	return net.JoinHostPort(host, port)
+}
+
+// splitConninfo reads "key=value key='quoted value'" pairs.
+func splitConninfo(conninfo string) [][2]string {
+	var pairs [][2]string
+	rest := strings.TrimSpace(conninfo)
+	for rest != "" {
+		eq := strings.IndexByte(rest, '=')
+		if eq < 0 {
+			break
+		}
+		key := strings.TrimSpace(rest[:eq])
+		rest = strings.TrimLeft(rest[eq+1:], " ")
+		var value strings.Builder
+		if strings.HasPrefix(rest, "'") {
+			rest = rest[1:]
+			for len(rest) > 0 && rest[0] != '\'' {
+				if rest[0] == '\\' && len(rest) > 1 {
+					rest = rest[1:]
+				}
+				value.WriteByte(rest[0])
+				rest = rest[1:]
+			}
+			if len(rest) > 0 {
+				rest = rest[1:]
+			}
+		} else {
+			end := strings.IndexAny(rest, " \t")
+			if end < 0 {
+				end = len(rest)
+			}
+			value.WriteString(rest[:end])
+			rest = rest[end:]
+		}
+		pairs = append(pairs, [2]string{key, value.String()})
+		rest = strings.TrimLeft(rest, " \t")
+	}
+	return pairs
+}
+
+type replicationSlot struct {
+	name          string
+	slotType      string
+	active        bool
+	retainedBytes int64
+}
+
+// getReplicationSlots reports the WAL each slot keeps. A slot nobody uses
+// keeps WAL forever and fills the disk, so inactive slots are the point.
+func (c *postgreSQLClient) getReplicationSlots(ctx context.Context) ([]replicationSlot, error) {
+	query := `SELECT slot_name, slot_type, active,
+		coalesce(pg_wal_lsn_diff(
+			CASE WHEN pg_is_in_recovery() THEN pg_last_wal_receive_lsn() ELSE pg_current_wal_lsn() END,
+			restart_lsn), 0)::bigint
+	FROM pg_replication_slots WHERE restart_lsn IS NOT NULL;`
+	rows, err := c.client.QueryContext(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("unable to query pg_replication_slots: %w", err)
+	}
+	defer rows.Close()
+	var slots []replicationSlot
+	for rows.Next() {
+		var slot replicationSlot
+		if err = rows.Scan(&slot.name, &slot.slotType, &slot.active, &slot.retainedBytes); err != nil {
+			return nil, fmt.Errorf("unable to scan pg_replication_slots: %w", err)
+		}
+		slots = append(slots, slot)
+	}
+	return slots, rows.Err()
+}
+
+// getTransactionIDAges reads every database, templates included: a template
+// that is never vacuumed holds the whole server at its age.
+func (c *postgreSQLClient) getTransactionIDAges(ctx context.Context) (map[databaseName]int64, error) {
+	rows, err := c.client.QueryContext(ctx, `SELECT datname, age(datfrozenxid)::bigint FROM pg_database;`)
+	if err != nil {
+		return nil, fmt.Errorf("unable to query transaction ID age: %w", err)
+	}
+	defer rows.Close()
+	ages := map[databaseName]int64{}
+	for rows.Next() {
+		var name string
+		var age int64
+		if err = rows.Scan(&name, &age); err != nil {
+			return nil, fmt.Errorf("unable to scan transaction ID age: %w", err)
+		}
+		ages[databaseName(name)] = age
+	}
+	return ages, rows.Err()
 }
 
 func (c *postgreSQLClient) getActiveConnections(ctx context.Context) (int64, error) {

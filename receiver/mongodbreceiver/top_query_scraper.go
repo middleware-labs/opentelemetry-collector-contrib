@@ -327,7 +327,6 @@ func parseLogLine(line string) (slowQueryEntry, bool) {
 func (s *mongodbScraper) processTopQueryEntries(ctx context.Context, entries []slowQueryEntry, now pcommon.Timestamp, explainBudget int64) {
 	ranked := topN(entries, int(s.config.TopQueryCollection.TopQueryCount))
 
-	const msPerSec = 1000.0
 	for i := range ranked {
 		e := &ranked[i]
 
@@ -367,7 +366,7 @@ func (s *mongodbScraper) processTopQueryEntries(ctx context.Context, entries []s
 			float64(e.CPUNanos)/float64(time.Second),
 			e.DocsExamined,
 			e.NReturned,
-			float64(e.Millis)/msPerSec,
+			entryDurationSeconds(e),
 			e.KeysExamined,
 			e.PlanSummary,
 			e.ResponseLength,
@@ -375,6 +374,18 @@ func (s *mongodbScraper) processTopQueryEntries(ctx context.Context, entries []s
 			queryTruncated,
 		)
 	}
+}
+
+const msPerSec = 1000.0
+
+// entryDurationSeconds returns the duration of an execution. The profiler stores whole milliseconds,
+// so a fast operation reads as 0; its CPU time (nanoseconds) is then the closest known value and a
+// lower bound of the elapsed time, which keeps total time ordering meaningful.
+func entryDurationSeconds(e *slowQueryEntry) float64 {
+	if e.Millis == 0 && e.CPUNanos > 0 {
+		return float64(e.CPUNanos) / float64(time.Second)
+	}
+	return float64(e.Millis) / msPerSec
 }
 
 // retrieveQueryPlan fetches (or returns cached) explain plan for the given entry.

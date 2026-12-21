@@ -223,6 +223,21 @@ attributes:
   postgresql.queryid:
     description: Hash code to identify identical normalized queries.
     type: string
+  postgresql.replication.slot.active:
+    description: Whether a connection is using the replication slot.
+    type: bool
+  postgresql.replication.slot.name:
+    description: The name of the replication slot.
+    type: string
+  postgresql.replication.slot.type:
+    description: The type of the replication slot.
+    type: string
+    enum:
+      - physical
+      - logical
+  postgresql.replication.source:
+    description: The sender a standby replicates from, as host:port.
+    type: string
   postgresql.rolname:
     description: The name of the PostgreSQL role that executed the query.
     type: string
@@ -856,9 +871,40 @@ metrics:
       monotonic: false
       aggregation_temporality: cumulative
     attributes: [query_text, query_id]
+  postgresql.replica.delay.planned:
+    description: Delay the standby applies on purpose (recovery_min_apply_delay). Only on a server in recovery.
+    stability: development
+    enabled: true
+    gauge:
+      value_type: double
+    unit: s
+  postgresql.replica.lag:
+    attributes: [postgresql.replication.source]
+    description: Time a standby is behind its primary. 0 when the WAL receiver has replayed everything it received, otherwise the time since the last replayed transaction. Only on a server in recovery.
+    stability: development
+    enabled: true
+    gauge:
+      value_type: double
+    unit: s
+  postgresql.replica.streaming:
+    attributes: [postgresql.replication.source]
+    description: 1 when the WAL receiver of a standby streams from its primary, else 0. Only on a server in recovery, and left out when the role cannot read the receiver status (pg_read_all_stats, part of pg_monitor).
+    stability: development
+    enabled: true
+    gauge:
+      value_type: int
+    unit: "1"
   postgresql.replication.data_delay:
     attributes: [replication_client]
     description: The amount of data delayed in replication.
+    stability: development
+    enabled: true
+    gauge:
+      value_type: int
+    unit: By
+  postgresql.replication.slot.retained:
+    attributes: [postgresql.replication.slot.name, postgresql.replication.slot.type, postgresql.replication.slot.active]
+    description: WAL a replication slot keeps on disk, from its restart LSN to the current LSN (on a standby, the last received LSN).
     stability: development
     enabled: true
     gauge:
@@ -1008,6 +1054,13 @@ metrics:
     unit: "By"
     gauge:
       value_type: int
+  postgresql.transaction_id.age:
+    description: Age of the oldest unfrozen transaction ID of the database (age(datfrozenxid)). Near 2 billion the server stops accepting writes.
+    stability: development
+    enabled: true
+    gauge:
+      value_type: int
+    unit: "{transaction}"
   postgresql.transactions.duration.max:
     description: Max duration of active transactions.
     stability: development

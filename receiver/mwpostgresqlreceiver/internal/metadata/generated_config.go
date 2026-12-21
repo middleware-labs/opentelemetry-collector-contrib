@@ -1039,6 +1039,122 @@ func (ms *PostgresqlQueryTotalExecTimeMetricConfig) Validate() error {
 	return nil
 }
 
+// PostgresqlReplicaDelayPlannedMetricConfig provides config for the postgresql.replica.delay.planned metric.
+type PostgresqlReplicaDelayPlannedMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+}
+
+func (ms *PostgresqlReplicaDelayPlannedMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
+// PostgresqlReplicaLagMetricAttributeKey specifies the key of an attribute for the postgresql.replica.lag metric.
+type PostgresqlReplicaLagMetricAttributeKey string
+
+const (
+	PostgresqlReplicaLagMetricAttributeKeyPostgresqlReplicationSource PostgresqlReplicaLagMetricAttributeKey = "postgresql.replication.source"
+)
+
+// PostgresqlReplicaLagMetricConfig provides config for the postgresql.replica.lag metric.
+type PostgresqlReplicaLagMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+
+	AggregationStrategy string                                   `mapstructure:"aggregation_strategy"`
+	EnabledAttributes   []PostgresqlReplicaLagMetricAttributeKey `mapstructure:"attributes"`
+}
+
+func (ms *PostgresqlReplicaLagMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
+func (ms *PostgresqlReplicaLagMetricConfig) Validate() error {
+	for _, val := range ms.EnabledAttributes {
+		switch val {
+		case PostgresqlReplicaLagMetricAttributeKeyPostgresqlReplicationSource:
+		default:
+			return fmt.Errorf("metric postgresql.replica.lag doesn't have an attribute %v, valid attributes: [postgresql.replication.source]", val)
+		}
+	}
+
+	switch ms.AggregationStrategy {
+	case AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax:
+	default:
+		return fmt.Errorf("invalid aggregation strategy %q, valid strategies: [%s, %s, %s, %s]", ms.AggregationStrategy, AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax)
+	}
+
+	return nil
+}
+
+// PostgresqlReplicaStreamingMetricAttributeKey specifies the key of an attribute for the postgresql.replica.streaming metric.
+type PostgresqlReplicaStreamingMetricAttributeKey string
+
+const (
+	PostgresqlReplicaStreamingMetricAttributeKeyPostgresqlReplicationSource PostgresqlReplicaStreamingMetricAttributeKey = "postgresql.replication.source"
+)
+
+// PostgresqlReplicaStreamingMetricConfig provides config for the postgresql.replica.streaming metric.
+type PostgresqlReplicaStreamingMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+
+	AggregationStrategy string                                         `mapstructure:"aggregation_strategy"`
+	EnabledAttributes   []PostgresqlReplicaStreamingMetricAttributeKey `mapstructure:"attributes"`
+}
+
+func (ms *PostgresqlReplicaStreamingMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
+func (ms *PostgresqlReplicaStreamingMetricConfig) Validate() error {
+	for _, val := range ms.EnabledAttributes {
+		switch val {
+		case PostgresqlReplicaStreamingMetricAttributeKeyPostgresqlReplicationSource:
+		default:
+			return fmt.Errorf("metric postgresql.replica.streaming doesn't have an attribute %v, valid attributes: [postgresql.replication.source]", val)
+		}
+	}
+
+	switch ms.AggregationStrategy {
+	case AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax:
+	default:
+		return fmt.Errorf("invalid aggregation strategy %q, valid strategies: [%s, %s, %s, %s]", ms.AggregationStrategy, AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax)
+	}
+
+	return nil
+}
+
 // PostgresqlReplicationDataDelayMetricAttributeKey specifies the key of an attribute for the postgresql.replication.data_delay metric.
 type PostgresqlReplicationDataDelayMetricAttributeKey string
 
@@ -1075,6 +1191,56 @@ func (ms *PostgresqlReplicationDataDelayMetricConfig) Validate() error {
 		case PostgresqlReplicationDataDelayMetricAttributeKeyReplicationClient:
 		default:
 			return fmt.Errorf("metric postgresql.replication.data_delay doesn't have an attribute %v, valid attributes: [replication_client]", val)
+		}
+	}
+
+	switch ms.AggregationStrategy {
+	case AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax:
+	default:
+		return fmt.Errorf("invalid aggregation strategy %q, valid strategies: [%s, %s, %s, %s]", ms.AggregationStrategy, AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax)
+	}
+
+	return nil
+}
+
+// PostgresqlReplicationSlotRetainedMetricAttributeKey specifies the key of an attribute for the postgresql.replication.slot.retained metric.
+type PostgresqlReplicationSlotRetainedMetricAttributeKey string
+
+const (
+	PostgresqlReplicationSlotRetainedMetricAttributeKeyPostgresqlReplicationSlotName   PostgresqlReplicationSlotRetainedMetricAttributeKey = "postgresql.replication.slot.name"
+	PostgresqlReplicationSlotRetainedMetricAttributeKeyPostgresqlReplicationSlotType   PostgresqlReplicationSlotRetainedMetricAttributeKey = "postgresql.replication.slot.type"
+	PostgresqlReplicationSlotRetainedMetricAttributeKeyPostgresqlReplicationSlotActive PostgresqlReplicationSlotRetainedMetricAttributeKey = "postgresql.replication.slot.active"
+)
+
+// PostgresqlReplicationSlotRetainedMetricConfig provides config for the postgresql.replication.slot.retained metric.
+type PostgresqlReplicationSlotRetainedMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+
+	AggregationStrategy string                                                `mapstructure:"aggregation_strategy"`
+	EnabledAttributes   []PostgresqlReplicationSlotRetainedMetricAttributeKey `mapstructure:"attributes"`
+}
+
+func (ms *PostgresqlReplicationSlotRetainedMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
+func (ms *PostgresqlReplicationSlotRetainedMetricConfig) Validate() error {
+	for _, val := range ms.EnabledAttributes {
+		switch val {
+		case PostgresqlReplicationSlotRetainedMetricAttributeKeyPostgresqlReplicationSlotName, PostgresqlReplicationSlotRetainedMetricAttributeKeyPostgresqlReplicationSlotType, PostgresqlReplicationSlotRetainedMetricAttributeKeyPostgresqlReplicationSlotActive:
+		default:
+			return fmt.Errorf("metric postgresql.replication.slot.retained doesn't have an attribute %v, valid attributes: [postgresql.replication.slot.name, postgresql.replication.slot.type, postgresql.replication.slot.active]", val)
 		}
 	}
 
@@ -1547,6 +1713,26 @@ func (ms *PostgresqlToastSizeMetricConfig) Unmarshal(parser *confmap.Conf) error
 	return nil
 }
 
+// PostgresqlTransactionIDAgeMetricConfig provides config for the postgresql.transaction_id.age metric.
+type PostgresqlTransactionIDAgeMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+}
+
+func (ms *PostgresqlTransactionIDAgeMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
 // PostgresqlTransactionsDurationMaxMetricConfig provides config for the postgresql.transactions.duration.max metric.
 type PostgresqlTransactionsDurationMaxMetricConfig struct {
 	Enabled          bool `mapstructure:"enabled"`
@@ -1880,7 +2066,11 @@ type MetricsConfig struct {
 	PostgresqlQueryCount               PostgresqlQueryCountMetricConfig               `mapstructure:"postgresql.query.count"`
 	PostgresqlQueryDeallocations       PostgresqlQueryDeallocationsMetricConfig       `mapstructure:"postgresql.query.deallocations"`
 	PostgresqlQueryTotalExecTime       PostgresqlQueryTotalExecTimeMetricConfig       `mapstructure:"postgresql.query.total_exec_time"`
+	PostgresqlReplicaDelayPlanned      PostgresqlReplicaDelayPlannedMetricConfig      `mapstructure:"postgresql.replica.delay.planned"`
+	PostgresqlReplicaLag               PostgresqlReplicaLagMetricConfig               `mapstructure:"postgresql.replica.lag"`
+	PostgresqlReplicaStreaming         PostgresqlReplicaStreamingMetricConfig         `mapstructure:"postgresql.replica.streaming"`
 	PostgresqlReplicationDataDelay     PostgresqlReplicationDataDelayMetricConfig     `mapstructure:"postgresql.replication.data_delay"`
+	PostgresqlReplicationSlotRetained  PostgresqlReplicationSlotRetainedMetricConfig  `mapstructure:"postgresql.replication.slot.retained"`
 	PostgresqlRollbacks                PostgresqlRollbacksMetricConfig                `mapstructure:"postgresql.rollbacks"`
 	PostgresqlRows                     PostgresqlRowsMetricConfig                     `mapstructure:"postgresql.rows"`
 	PostgresqlRowsDeleted              PostgresqlRowsDeletedMetricConfig              `mapstructure:"postgresql.rows_deleted"`
@@ -1897,6 +2087,7 @@ type MetricsConfig struct {
 	PostgresqlToastBlocksHit           PostgresqlToastBlocksHitMetricConfig           `mapstructure:"postgresql.toast.blocks_hit"`
 	PostgresqlToastIndexBlocksRead     PostgresqlToastIndexBlocksReadMetricConfig     `mapstructure:"postgresql.toast.index.blocks_read"`
 	PostgresqlToastSize                PostgresqlToastSizeMetricConfig                `mapstructure:"postgresql.toast.size"`
+	PostgresqlTransactionIDAge         PostgresqlTransactionIDAgeMetricConfig         `mapstructure:"postgresql.transaction_id.age"`
 	PostgresqlTransactionsDurationMax  PostgresqlTransactionsDurationMaxMetricConfig  `mapstructure:"postgresql.transactions.duration.max"`
 	PostgresqlTransactionsDurationSum  PostgresqlTransactionsDurationSumMetricConfig  `mapstructure:"postgresql.transactions.duration.sum"`
 	PostgresqlTupDeleted               PostgresqlTupDeletedMetricConfig               `mapstructure:"postgresql.tup_deleted"`
@@ -2038,10 +2229,28 @@ func DefaultMetricsConfig() MetricsConfig {
 			AggregationStrategy: AggregationStrategySum,
 			EnabledAttributes:   []PostgresqlQueryTotalExecTimeMetricAttributeKey{PostgresqlQueryTotalExecTimeMetricAttributeKeyQueryText, PostgresqlQueryTotalExecTimeMetricAttributeKeyQueryID},
 		},
+		PostgresqlReplicaDelayPlanned: PostgresqlReplicaDelayPlannedMetricConfig{
+			Enabled: true,
+		},
+		PostgresqlReplicaLag: PostgresqlReplicaLagMetricConfig{
+			Enabled:             true,
+			AggregationStrategy: AggregationStrategyAvg,
+			EnabledAttributes:   []PostgresqlReplicaLagMetricAttributeKey{PostgresqlReplicaLagMetricAttributeKeyPostgresqlReplicationSource},
+		},
+		PostgresqlReplicaStreaming: PostgresqlReplicaStreamingMetricConfig{
+			Enabled:             true,
+			AggregationStrategy: AggregationStrategyAvg,
+			EnabledAttributes:   []PostgresqlReplicaStreamingMetricAttributeKey{PostgresqlReplicaStreamingMetricAttributeKeyPostgresqlReplicationSource},
+		},
 		PostgresqlReplicationDataDelay: PostgresqlReplicationDataDelayMetricConfig{
 			Enabled:             true,
 			AggregationStrategy: AggregationStrategyAvg,
 			EnabledAttributes:   []PostgresqlReplicationDataDelayMetricAttributeKey{PostgresqlReplicationDataDelayMetricAttributeKeyReplicationClient},
+		},
+		PostgresqlReplicationSlotRetained: PostgresqlReplicationSlotRetainedMetricConfig{
+			Enabled:             true,
+			AggregationStrategy: AggregationStrategyAvg,
+			EnabledAttributes:   []PostgresqlReplicationSlotRetainedMetricAttributeKey{PostgresqlReplicationSlotRetainedMetricAttributeKeyPostgresqlReplicationSlotName, PostgresqlReplicationSlotRetainedMetricAttributeKeyPostgresqlReplicationSlotType, PostgresqlReplicationSlotRetainedMetricAttributeKeyPostgresqlReplicationSlotActive},
 		},
 		PostgresqlRollbacks: PostgresqlRollbacksMetricConfig{
 			Enabled: true,
@@ -2099,6 +2308,9 @@ func DefaultMetricsConfig() MetricsConfig {
 			Enabled: true,
 		},
 		PostgresqlToastSize: PostgresqlToastSizeMetricConfig{
+			Enabled: true,
+		},
+		PostgresqlTransactionIDAge: PostgresqlTransactionIDAgeMetricConfig{
 			Enabled: true,
 		},
 		PostgresqlTransactionsDurationMax: PostgresqlTransactionsDurationMaxMetricConfig{

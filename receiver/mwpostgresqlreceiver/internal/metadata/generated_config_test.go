@@ -151,10 +151,28 @@ func TestMetricsBuilderConfig(t *testing.T) {
 						AggregationStrategy: AggregationStrategySum,
 						EnabledAttributes:   []PostgresqlQueryTotalExecTimeMetricAttributeKey{PostgresqlQueryTotalExecTimeMetricAttributeKeyQueryText, PostgresqlQueryTotalExecTimeMetricAttributeKeyQueryID},
 					},
+					PostgresqlReplicaDelayPlanned: PostgresqlReplicaDelayPlannedMetricConfig{
+						Enabled: true,
+					},
+					PostgresqlReplicaLag: PostgresqlReplicaLagMetricConfig{
+						Enabled:             true,
+						AggregationStrategy: AggregationStrategyAvg,
+						EnabledAttributes:   []PostgresqlReplicaLagMetricAttributeKey{PostgresqlReplicaLagMetricAttributeKeyPostgresqlReplicationSource},
+					},
+					PostgresqlReplicaStreaming: PostgresqlReplicaStreamingMetricConfig{
+						Enabled:             true,
+						AggregationStrategy: AggregationStrategyAvg,
+						EnabledAttributes:   []PostgresqlReplicaStreamingMetricAttributeKey{PostgresqlReplicaStreamingMetricAttributeKeyPostgresqlReplicationSource},
+					},
 					PostgresqlReplicationDataDelay: PostgresqlReplicationDataDelayMetricConfig{
 						Enabled:             true,
 						AggregationStrategy: AggregationStrategyAvg,
 						EnabledAttributes:   []PostgresqlReplicationDataDelayMetricAttributeKey{PostgresqlReplicationDataDelayMetricAttributeKeyReplicationClient},
+					},
+					PostgresqlReplicationSlotRetained: PostgresqlReplicationSlotRetainedMetricConfig{
+						Enabled:             true,
+						AggregationStrategy: AggregationStrategyAvg,
+						EnabledAttributes:   []PostgresqlReplicationSlotRetainedMetricAttributeKey{PostgresqlReplicationSlotRetainedMetricAttributeKeyPostgresqlReplicationSlotName, PostgresqlReplicationSlotRetainedMetricAttributeKeyPostgresqlReplicationSlotType, PostgresqlReplicationSlotRetainedMetricAttributeKeyPostgresqlReplicationSlotActive},
 					},
 					PostgresqlRollbacks: PostgresqlRollbacksMetricConfig{
 						Enabled: true,
@@ -212,6 +230,9 @@ func TestMetricsBuilderConfig(t *testing.T) {
 						Enabled: true,
 					},
 					PostgresqlToastSize: PostgresqlToastSizeMetricConfig{
+						Enabled: true,
+					},
+					PostgresqlTransactionIDAge: PostgresqlTransactionIDAgeMetricConfig{
 						Enabled: true,
 					},
 					PostgresqlTransactionsDurationMax: PostgresqlTransactionsDurationMaxMetricConfig{
@@ -394,10 +415,28 @@ func TestMetricsBuilderConfig(t *testing.T) {
 						AggregationStrategy: AggregationStrategySum,
 						EnabledAttributes:   []PostgresqlQueryTotalExecTimeMetricAttributeKey{PostgresqlQueryTotalExecTimeMetricAttributeKeyQueryText, PostgresqlQueryTotalExecTimeMetricAttributeKeyQueryID},
 					},
+					PostgresqlReplicaDelayPlanned: PostgresqlReplicaDelayPlannedMetricConfig{
+						Enabled: false,
+					},
+					PostgresqlReplicaLag: PostgresqlReplicaLagMetricConfig{
+						Enabled:             false,
+						AggregationStrategy: AggregationStrategyAvg,
+						EnabledAttributes:   []PostgresqlReplicaLagMetricAttributeKey{PostgresqlReplicaLagMetricAttributeKeyPostgresqlReplicationSource},
+					},
+					PostgresqlReplicaStreaming: PostgresqlReplicaStreamingMetricConfig{
+						Enabled:             false,
+						AggregationStrategy: AggregationStrategyAvg,
+						EnabledAttributes:   []PostgresqlReplicaStreamingMetricAttributeKey{PostgresqlReplicaStreamingMetricAttributeKeyPostgresqlReplicationSource},
+					},
 					PostgresqlReplicationDataDelay: PostgresqlReplicationDataDelayMetricConfig{
 						Enabled:             false,
 						AggregationStrategy: AggregationStrategyAvg,
 						EnabledAttributes:   []PostgresqlReplicationDataDelayMetricAttributeKey{PostgresqlReplicationDataDelayMetricAttributeKeyReplicationClient},
+					},
+					PostgresqlReplicationSlotRetained: PostgresqlReplicationSlotRetainedMetricConfig{
+						Enabled:             false,
+						AggregationStrategy: AggregationStrategyAvg,
+						EnabledAttributes:   []PostgresqlReplicationSlotRetainedMetricAttributeKey{PostgresqlReplicationSlotRetainedMetricAttributeKeyPostgresqlReplicationSlotName, PostgresqlReplicationSlotRetainedMetricAttributeKeyPostgresqlReplicationSlotType, PostgresqlReplicationSlotRetainedMetricAttributeKeyPostgresqlReplicationSlotActive},
 					},
 					PostgresqlRollbacks: PostgresqlRollbacksMetricConfig{
 						Enabled: false,
@@ -457,6 +496,9 @@ func TestMetricsBuilderConfig(t *testing.T) {
 					PostgresqlToastSize: PostgresqlToastSizeMetricConfig{
 						Enabled: false,
 					},
+					PostgresqlTransactionIDAge: PostgresqlTransactionIDAgeMetricConfig{
+						Enabled: false,
+					},
 					PostgresqlTransactionsDurationMax: PostgresqlTransactionsDurationMaxMetricConfig{
 						Enabled: false,
 					},
@@ -512,7 +554,7 @@ func TestMetricsBuilderConfig(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := loadMetricsBuilderConfig(t, tt.name)
-			diff := cmp.Diff(tt.want, cfg, cmpopts.IgnoreUnexported(PostgresqlAnalyzedMetricConfig{}, PostgresqlAutoanalyzedMetricConfig{}, PostgresqlAutovacuumedMetricConfig{}, PostgresqlBackendsMetricConfig{}, PostgresqlBgwriterBuffersAllocatedMetricConfig{}, PostgresqlBgwriterBuffersWritesMetricConfig{}, PostgresqlBgwriterCheckpointCountMetricConfig{}, PostgresqlBgwriterDurationMetricConfig{}, PostgresqlBgwriterMaxwrittenMetricConfig{}, PostgresqlBlkReadTimeMetricConfig{}, PostgresqlBlkWriteTimeMetricConfig{}, PostgresqlBlksHitMetricConfig{}, PostgresqlBlksReadMetricConfig{}, PostgresqlBlocksReadMetricConfig{}, PostgresqlBufferHitMetricConfig{}, PostgresqlCommitsMetricConfig{}, PostgresqlConnectionCountMetricConfig{}, PostgresqlConnectionMaxMetricConfig{}, PostgresqlDatabaseCountMetricConfig{}, PostgresqlDatabaseLocksMetricConfig{}, PostgresqlDbSizeMetricConfig{}, PostgresqlDeadlocksMetricConfig{}, PostgresqlFunctionCallsMetricConfig{}, PostgresqlIndexBlocksReadMetricConfig{}, PostgresqlIndexRowsReadMetricConfig{}, PostgresqlIndexScansMetricConfig{}, PostgresqlIndexSizeMetricConfig{}, PostgresqlIndexBloatMetricConfig{}, PostgresqlLiveRowsMetricConfig{}, PostgresqlOperationsMetricConfig{}, PostgresqlQueryCountMetricConfig{}, PostgresqlQueryDeallocationsMetricConfig{}, PostgresqlQueryTotalExecTimeMetricConfig{}, PostgresqlReplicationDataDelayMetricConfig{}, PostgresqlRollbacksMetricConfig{}, PostgresqlRowsMetricConfig{}, PostgresqlRowsDeletedMetricConfig{}, PostgresqlRowsFetchedMetricConfig{}, PostgresqlRowsInsertedMetricConfig{}, PostgresqlRowsUpdatedMetricConfig{}, PostgresqlSequentialScansMetricConfig{}, PostgresqlTableCountMetricConfig{}, PostgresqlTableSizeMetricConfig{}, PostgresqlTableVacuumCountMetricConfig{}, PostgresqlTableBloatMetricConfig{}, PostgresqlTempIoMetricConfig{}, PostgresqlTempFilesMetricConfig{}, PostgresqlToastBlocksHitMetricConfig{}, PostgresqlToastIndexBlocksReadMetricConfig{}, PostgresqlToastSizeMetricConfig{}, PostgresqlTransactionsDurationMaxMetricConfig{}, PostgresqlTransactionsDurationSumMetricConfig{}, PostgresqlTupDeletedMetricConfig{}, PostgresqlTupFetchedMetricConfig{}, PostgresqlTupInsertedMetricConfig{}, PostgresqlTupReturnedMetricConfig{}, PostgresqlTupUpdatedMetricConfig{}, PostgresqlWalAgeMetricConfig{}, PostgresqlWalCountMetricConfig{}, PostgresqlWalDelayMetricConfig{}, PostgresqlWalLagMetricConfig{}, PostgresqlWalSizeMetricConfig{}, ResourceAttributeConfig{}))
+			diff := cmp.Diff(tt.want, cfg, cmpopts.IgnoreUnexported(PostgresqlAnalyzedMetricConfig{}, PostgresqlAutoanalyzedMetricConfig{}, PostgresqlAutovacuumedMetricConfig{}, PostgresqlBackendsMetricConfig{}, PostgresqlBgwriterBuffersAllocatedMetricConfig{}, PostgresqlBgwriterBuffersWritesMetricConfig{}, PostgresqlBgwriterCheckpointCountMetricConfig{}, PostgresqlBgwriterDurationMetricConfig{}, PostgresqlBgwriterMaxwrittenMetricConfig{}, PostgresqlBlkReadTimeMetricConfig{}, PostgresqlBlkWriteTimeMetricConfig{}, PostgresqlBlksHitMetricConfig{}, PostgresqlBlksReadMetricConfig{}, PostgresqlBlocksReadMetricConfig{}, PostgresqlBufferHitMetricConfig{}, PostgresqlCommitsMetricConfig{}, PostgresqlConnectionCountMetricConfig{}, PostgresqlConnectionMaxMetricConfig{}, PostgresqlDatabaseCountMetricConfig{}, PostgresqlDatabaseLocksMetricConfig{}, PostgresqlDbSizeMetricConfig{}, PostgresqlDeadlocksMetricConfig{}, PostgresqlFunctionCallsMetricConfig{}, PostgresqlIndexBlocksReadMetricConfig{}, PostgresqlIndexRowsReadMetricConfig{}, PostgresqlIndexScansMetricConfig{}, PostgresqlIndexSizeMetricConfig{}, PostgresqlIndexBloatMetricConfig{}, PostgresqlLiveRowsMetricConfig{}, PostgresqlOperationsMetricConfig{}, PostgresqlQueryCountMetricConfig{}, PostgresqlQueryDeallocationsMetricConfig{}, PostgresqlQueryTotalExecTimeMetricConfig{}, PostgresqlReplicaDelayPlannedMetricConfig{}, PostgresqlReplicaLagMetricConfig{}, PostgresqlReplicaStreamingMetricConfig{}, PostgresqlReplicationDataDelayMetricConfig{}, PostgresqlReplicationSlotRetainedMetricConfig{}, PostgresqlRollbacksMetricConfig{}, PostgresqlRowsMetricConfig{}, PostgresqlRowsDeletedMetricConfig{}, PostgresqlRowsFetchedMetricConfig{}, PostgresqlRowsInsertedMetricConfig{}, PostgresqlRowsUpdatedMetricConfig{}, PostgresqlSequentialScansMetricConfig{}, PostgresqlTableCountMetricConfig{}, PostgresqlTableSizeMetricConfig{}, PostgresqlTableVacuumCountMetricConfig{}, PostgresqlTableBloatMetricConfig{}, PostgresqlTempIoMetricConfig{}, PostgresqlTempFilesMetricConfig{}, PostgresqlToastBlocksHitMetricConfig{}, PostgresqlToastIndexBlocksReadMetricConfig{}, PostgresqlToastSizeMetricConfig{}, PostgresqlTransactionIDAgeMetricConfig{}, PostgresqlTransactionsDurationMaxMetricConfig{}, PostgresqlTransactionsDurationSumMetricConfig{}, PostgresqlTupDeletedMetricConfig{}, PostgresqlTupFetchedMetricConfig{}, PostgresqlTupInsertedMetricConfig{}, PostgresqlTupReturnedMetricConfig{}, PostgresqlTupUpdatedMetricConfig{}, PostgresqlWalAgeMetricConfig{}, PostgresqlWalCountMetricConfig{}, PostgresqlWalDelayMetricConfig{}, PostgresqlWalLagMetricConfig{}, PostgresqlWalSizeMetricConfig{}, ResourceAttributeConfig{}))
 			require.Emptyf(t, diff, "Config mismatch (-expected +actual):\n%s", diff)
 		})
 	}
@@ -674,6 +716,30 @@ func TestPostgresqlQueryTotalExecTimeMetricsConfig_Validate(t *testing.T) {
 	require.ErrorContains(t, cfg.Validate(), "invalid aggregation strategy")
 }
 
+func TestPostgresqlReplicaLagMetricsConfig_Validate(t *testing.T) {
+	cfg := DefaultMetricsConfig().PostgresqlReplicaLag
+	require.NoError(t, cfg.Validate())
+
+	cfg.EnabledAttributes = []PostgresqlReplicaLagMetricAttributeKey{"invalid"}
+	require.ErrorContains(t, cfg.Validate(), "metric postgresql.replica.lag doesn't have an attribute invalid, valid attributes: [postgresql.replication.source]")
+
+	cfg = DefaultMetricsConfig().PostgresqlReplicaLag
+	cfg.AggregationStrategy = "invalid"
+	require.ErrorContains(t, cfg.Validate(), "invalid aggregation strategy")
+}
+
+func TestPostgresqlReplicaStreamingMetricsConfig_Validate(t *testing.T) {
+	cfg := DefaultMetricsConfig().PostgresqlReplicaStreaming
+	require.NoError(t, cfg.Validate())
+
+	cfg.EnabledAttributes = []PostgresqlReplicaStreamingMetricAttributeKey{"invalid"}
+	require.ErrorContains(t, cfg.Validate(), "metric postgresql.replica.streaming doesn't have an attribute invalid, valid attributes: [postgresql.replication.source]")
+
+	cfg = DefaultMetricsConfig().PostgresqlReplicaStreaming
+	cfg.AggregationStrategy = "invalid"
+	require.ErrorContains(t, cfg.Validate(), "invalid aggregation strategy")
+}
+
 func TestPostgresqlReplicationDataDelayMetricsConfig_Validate(t *testing.T) {
 	cfg := DefaultMetricsConfig().PostgresqlReplicationDataDelay
 	require.NoError(t, cfg.Validate())
@@ -682,6 +748,18 @@ func TestPostgresqlReplicationDataDelayMetricsConfig_Validate(t *testing.T) {
 	require.ErrorContains(t, cfg.Validate(), "metric postgresql.replication.data_delay doesn't have an attribute invalid, valid attributes: [replication_client]")
 
 	cfg = DefaultMetricsConfig().PostgresqlReplicationDataDelay
+	cfg.AggregationStrategy = "invalid"
+	require.ErrorContains(t, cfg.Validate(), "invalid aggregation strategy")
+}
+
+func TestPostgresqlReplicationSlotRetainedMetricsConfig_Validate(t *testing.T) {
+	cfg := DefaultMetricsConfig().PostgresqlReplicationSlotRetained
+	require.NoError(t, cfg.Validate())
+
+	cfg.EnabledAttributes = []PostgresqlReplicationSlotRetainedMetricAttributeKey{"invalid"}
+	require.ErrorContains(t, cfg.Validate(), "metric postgresql.replication.slot.retained doesn't have an attribute invalid, valid attributes: [postgresql.replication.slot.name, postgresql.replication.slot.type, postgresql.replication.slot.active]")
+
+	cfg = DefaultMetricsConfig().PostgresqlReplicationSlotRetained
 	cfg.AggregationStrategy = "invalid"
 	require.ErrorContains(t, cfg.Validate(), "invalid aggregation strategy")
 }
