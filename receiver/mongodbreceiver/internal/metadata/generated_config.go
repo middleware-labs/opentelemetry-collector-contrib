@@ -146,6 +146,54 @@ func (ms *MongodbCacheOperationsMetricConfig) Validate() error {
 	return nil
 }
 
+// MongodbCacheSizeMetricAttributeKey specifies the key of an attribute for the mongodb.cache.size metric.
+type MongodbCacheSizeMetricAttributeKey string
+
+const (
+	MongodbCacheSizeMetricAttributeKeyMongodbCacheSizeType MongodbCacheSizeMetricAttributeKey = "mongodb.cache.size.type"
+)
+
+// MongodbCacheSizeMetricConfig provides config for the mongodb.cache.size metric.
+type MongodbCacheSizeMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+
+	AggregationStrategy string                               `mapstructure:"aggregation_strategy"`
+	EnabledAttributes   []MongodbCacheSizeMetricAttributeKey `mapstructure:"attributes"`
+}
+
+func (ms *MongodbCacheSizeMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
+func (ms *MongodbCacheSizeMetricConfig) Validate() error {
+	for _, val := range ms.EnabledAttributes {
+		switch val {
+		case MongodbCacheSizeMetricAttributeKeyMongodbCacheSizeType:
+		default:
+			return fmt.Errorf("metric mongodb.cache.size doesn't have an attribute %v, valid attributes: [mongodb.cache.size.type]", val)
+		}
+	}
+
+	switch ms.AggregationStrategy {
+	case AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax:
+	default:
+		return fmt.Errorf("invalid aggregation strategy %q, valid strategies: [%s, %s, %s, %s]", ms.AggregationStrategy, AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax)
+	}
+
+	return nil
+}
+
 // MongodbCollectionCountMetricAttributeKey specifies the key of an attribute for the mongodb.collection.count metric.
 type MongodbCollectionCountMetricAttributeKey string
 
@@ -1682,7 +1730,9 @@ func (ms *MongodbReplUpdatesPerSecMetricConfig) Unmarshal(parser *confmap.Conf) 
 type MongodbReplicaStatusMetricAttributeKey string
 
 const (
-	MongodbReplicaStatusMetricAttributeKeyMongodbReplicaState MongodbReplicaStatusMetricAttributeKey = "mongodb.replica.state"
+	MongodbReplicaStatusMetricAttributeKeyMongodbReplicaState   MongodbReplicaStatusMetricAttributeKey = "mongodb.replica.state"
+	MongodbReplicaStatusMetricAttributeKeyMongodbReplicaName    MongodbReplicaStatusMetricAttributeKey = "mongodb.replica.name"
+	MongodbReplicaStatusMetricAttributeKeyMongodbReplicaSetName MongodbReplicaStatusMetricAttributeKey = "mongodb.replica_set.name"
 )
 
 // MongodbReplicaStatusMetricConfig provides config for the mongodb.replica.status metric.
@@ -1711,9 +1761,57 @@ func (ms *MongodbReplicaStatusMetricConfig) Unmarshal(parser *confmap.Conf) erro
 func (ms *MongodbReplicaStatusMetricConfig) Validate() error {
 	for _, val := range ms.EnabledAttributes {
 		switch val {
-		case MongodbReplicaStatusMetricAttributeKeyMongodbReplicaState:
+		case MongodbReplicaStatusMetricAttributeKeyMongodbReplicaState, MongodbReplicaStatusMetricAttributeKeyMongodbReplicaName, MongodbReplicaStatusMetricAttributeKeyMongodbReplicaSetName:
 		default:
-			return fmt.Errorf("metric mongodb.replica.status doesn't have an attribute %v, valid attributes: [mongodb.replica.state]", val)
+			return fmt.Errorf("metric mongodb.replica.status doesn't have an attribute %v, valid attributes: [mongodb.replica.state, mongodb.replica.name, mongodb.replica_set.name]", val)
+		}
+	}
+
+	switch ms.AggregationStrategy {
+	case AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax:
+	default:
+		return fmt.Errorf("invalid aggregation strategy %q, valid strategies: [%s, %s, %s, %s]", ms.AggregationStrategy, AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax)
+	}
+
+	return nil
+}
+
+// MongodbReplicaSetDelayPlannedMetricAttributeKey specifies the key of an attribute for the mongodb.replica_set.delay.planned metric.
+type MongodbReplicaSetDelayPlannedMetricAttributeKey string
+
+const (
+	MongodbReplicaSetDelayPlannedMetricAttributeKeyMongodbReplicaName MongodbReplicaSetDelayPlannedMetricAttributeKey = "mongodb.replica.name"
+)
+
+// MongodbReplicaSetDelayPlannedMetricConfig provides config for the mongodb.replica_set.delay.planned metric.
+type MongodbReplicaSetDelayPlannedMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+
+	AggregationStrategy string                                            `mapstructure:"aggregation_strategy"`
+	EnabledAttributes   []MongodbReplicaSetDelayPlannedMetricAttributeKey `mapstructure:"attributes"`
+}
+
+func (ms *MongodbReplicaSetDelayPlannedMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
+func (ms *MongodbReplicaSetDelayPlannedMetricConfig) Validate() error {
+	for _, val := range ms.EnabledAttributes {
+		switch val {
+		case MongodbReplicaSetDelayPlannedMetricAttributeKeyMongodbReplicaName:
+		default:
+			return fmt.Errorf("metric mongodb.replica_set.delay.planned doesn't have an attribute %v, valid attributes: [mongodb.replica.name]", val)
 		}
 	}
 
@@ -2181,6 +2279,7 @@ type MetricsConfig struct {
 	MongodbActiveWrites                                MongodbActiveWritesMetricConfig                                `mapstructure:"mongodb.active.writes"`
 	MongodbAssertCount                                 MongodbAssertCountMetricConfig                                 `mapstructure:"mongodb.assert.count"`
 	MongodbCacheOperations                             MongodbCacheOperationsMetricConfig                             `mapstructure:"mongodb.cache.operations"`
+	MongodbCacheSize                                   MongodbCacheSizeMetricConfig                                   `mapstructure:"mongodb.cache.size"`
 	MongodbCollectionCount                             MongodbCollectionCountMetricConfig                             `mapstructure:"mongodb.collection.count"`
 	MongodbCommandsRate                                MongodbCommandsRateMetricConfig                                `mapstructure:"mongodb.commands.rate"`
 	MongodbConnectionCount                             MongodbConnectionCountMetricConfig                             `mapstructure:"mongodb.connection.count"`
@@ -2230,6 +2329,7 @@ type MetricsConfig struct {
 	MongodbReplQueriesPerSec                           MongodbReplQueriesPerSecMetricConfig                           `mapstructure:"mongodb.repl_queries_per_sec"`
 	MongodbReplUpdatesPerSec                           MongodbReplUpdatesPerSecMetricConfig                           `mapstructure:"mongodb.repl_updates_per_sec"`
 	MongodbReplicaStatus                               MongodbReplicaStatusMetricConfig                               `mapstructure:"mongodb.replica.status"`
+	MongodbReplicaSetDelayPlanned                      MongodbReplicaSetDelayPlannedMetricConfig                      `mapstructure:"mongodb.replica_set.delay.planned"`
 	MongodbReplicaSetHeadroom                          MongodbReplicaSetHeadroomMetricConfig                          `mapstructure:"mongodb.replica_set.headroom"`
 	MongodbReplicaSetLag                               MongodbReplicaSetLagMetricConfig                               `mapstructure:"mongodb.replica_set.lag"`
 	MongodbReplicaSetMemberCount                       MongodbReplicaSetMemberCountMetricConfig                       `mapstructure:"mongodb.replica_set.member.count"`
@@ -2263,6 +2363,11 @@ func DefaultMetricsConfig() MetricsConfig {
 			Enabled:             true,
 			AggregationStrategy: AggregationStrategySum,
 			EnabledAttributes:   []MongodbCacheOperationsMetricAttributeKey{MongodbCacheOperationsMetricAttributeKeyType},
+		},
+		MongodbCacheSize: MongodbCacheSizeMetricConfig{
+			Enabled:             false,
+			AggregationStrategy: AggregationStrategyAvg,
+			EnabledAttributes:   []MongodbCacheSizeMetricAttributeKey{MongodbCacheSizeMetricAttributeKeyMongodbCacheSizeType},
 		},
 		MongodbCollectionCount: MongodbCollectionCountMetricConfig{
 			Enabled:             true,
@@ -2451,7 +2556,12 @@ func DefaultMetricsConfig() MetricsConfig {
 		MongodbReplicaStatus: MongodbReplicaStatusMetricConfig{
 			Enabled:             false,
 			AggregationStrategy: AggregationStrategySum,
-			EnabledAttributes:   []MongodbReplicaStatusMetricAttributeKey{MongodbReplicaStatusMetricAttributeKeyMongodbReplicaState},
+			EnabledAttributes:   []MongodbReplicaStatusMetricAttributeKey{MongodbReplicaStatusMetricAttributeKeyMongodbReplicaState, MongodbReplicaStatusMetricAttributeKeyMongodbReplicaName, MongodbReplicaStatusMetricAttributeKeyMongodbReplicaSetName},
+		},
+		MongodbReplicaSetDelayPlanned: MongodbReplicaSetDelayPlannedMetricConfig{
+			Enabled:             false,
+			AggregationStrategy: AggregationStrategyAvg,
+			EnabledAttributes:   []MongodbReplicaSetDelayPlannedMetricAttributeKey{MongodbReplicaSetDelayPlannedMetricAttributeKeyMongodbReplicaName},
 		},
 		MongodbReplicaSetHeadroom: MongodbReplicaSetHeadroomMetricConfig{
 			Enabled:             false,

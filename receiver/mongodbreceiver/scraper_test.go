@@ -817,6 +817,7 @@ func TestScrapeLogs(t *testing.T) {
 			scraperCfg.LogsBuilderConfig.Events.DbServerQuerySample.Enabled = true
 			scraper := newMongodbScraper(receivertest.NewNopSettings(metadata.Type), scraperCfg)
 			scraper.client = tc.setupMockClient(t)
+			scraper.membersSearched = true
 
 			logs, err := scraper.scrapeLogs(t.Context())
 			if tc.expectedErr != "" {
@@ -924,6 +925,7 @@ func TestScrapeLogsWithMembers(t *testing.T) {
 			scraper := newMongodbScraper(receivertest.NewNopSettings(metadata.Type), cfg)
 			main := querySampleClient("main:27017", "main", nil)
 			scraper.client = main
+			scraper.membersSearched = true
 			for i, fc := range tc.members {
 				scraper.members = append(scraper.members, &member{host: fmt.Sprintf("m%d:27017", i), client: fc})
 			}
@@ -955,6 +957,7 @@ func TestScrapeLogsUnaffectedByElection(t *testing.T) {
 	cfg.LogsBuilderConfig.Events.DbServerQuerySample.Enabled = true
 	scraper := newMongodbScraper(receivertest.NewNopSettings(metadata.Type), cfg)
 	scraper.client = querySampleClient("b:27017", "orders", nil)
+	scraper.membersSearched = true
 	for _, h := range []string{"a", "b", "c"} {
 		scraper.members = append(scraper.members, &member{host: h + ":27017", client: querySampleClient(h+":27017", "orders", nil)})
 	}
@@ -1050,39 +1053,32 @@ func TestFindMemberHosts(t *testing.T) {
 	}
 }
 
-func TestStartDiscoversMembers(t *testing.T) {
-	validHello := bson.M{"setName": "rs0", "me": "a:1", "hosts": bson.A{"a:1", "b:1", "c:1"}}
+func TestScrapeLogsDiscoversMembersOnce(t *testing.T) {
 	testCases := []struct {
-		desc            string
-		discoverMembers bool
-		hello           bson.M
-		expectedHosts   []string
-		expectHello     bool
+		desc          string
+		hello         bson.M
+		expectedHosts []string
 	}{
 		{
-			desc:            "query sample scraper connects to every member",
-			discoverMembers: true,
-			hello:           validHello,
-			expectedHosts:   []string{"a:1", "b:1", "c:1"},
-			expectHello:     true,
+			desc:          "query sample scraper connects to every member",
+			hello:         bson.M{"setName": "rs0", "me": "a:1", "hosts": bson.A{"a:1", "b:1", "c:1"}},
+			expectedHosts: []string{"a:1", "b:1", "c:1"},
 		},
 		{
-			desc:            "no usable configuration keeps only the configured host",
-			discoverMembers: true,
-			hello:           bson.M{"setName": "rs0", "isreplicaset": true},
-			expectedHosts:   []string{},
-			expectHello:     true,
-		},
-		{
-			desc:          "metrics and top query scrapers do not discover",
-			hello:         validHello,
+			desc:          "no usable configuration keeps only the configured host",
+			hello:         bson.M{"setName": "rs0", "isreplicaset": true},
 			expectedHosts: []string{},
 		},
 	}
 
+	unreachable := func() *fakeClient {
+		c := &fakeClient{}
+		c.On("ServerStatus", mock.Anything, "admin").Return(bson.M(nil), errors.New("server selection timeout"))
+		return c
+	}
 	for _, tc := range testCases {
 		t.Run(tc.desc, func(t *testing.T) {
-			main := &fakeClient{}
+			main := unreachable()
 			main.On("RunCommand", mock.Anything, "admin", bson.M{"hello": 1}).Return(tc.hello, nil)
 			orig := newClient
 			t.Cleanup(func() { newClient = orig })
@@ -1090,28 +1086,32 @@ func TestStartDiscoversMembers(t *testing.T) {
 				if !secondary {
 					return main, nil
 				}
-				return &fakeClient{}, nil
+				return unreachable(), nil
 			}
 
 			scraper := newMongodbScraper(receivertest.NewNopSettings(metadata.Type), createDefaultConfig().(*Config))
-			scraper.discoverMembers = tc.discoverMembers
 			require.NoError(t, scraper.start(t.Context(), componenttest.NewNopHost()))
-			require.Equal(t, tc.expectedHosts, memberHosts(scraper))
-			if !tc.expectHello {
-				main.AssertNotCalled(t, "RunCommand", mock.Anything, mock.Anything, mock.Anything)
+			// Receivers start one after another, so start must not wait on the server.
+			main.AssertNotCalled(t, "RunCommand", mock.Anything, mock.Anything, mock.Anything)
+
+			for range 2 {
+				_, err := scraper.scrapeLogs(t.Context())
+				require.NoError(t, err)
 			}
+			require.Equal(t, tc.expectedHosts, memberHosts(scraper))
+			main.AssertNumberOfCalls(t, "RunCommand", 1)
 		})
 	}
 }
 
-func TestStartDiscoveryBoundedByTimeout(t *testing.T) {
+func TestMemberDiscoveryBoundedByTimeout(t *testing.T) {
 	for _, tc := range []struct {
 		desc         string
 		timeout      time.Duration
 		wantDeadline bool
 	}{
 		{desc: "timeout bounds hello", timeout: 3 * time.Second, wantDeadline: true},
-		{desc: "no timeout leaves the start context unchanged", timeout: 0, wantDeadline: false},
+		{desc: "no timeout leaves the scrape context unchanged", timeout: 0, wantDeadline: false},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
 			var gotDeadline bool
@@ -1124,15 +1124,12 @@ func TestStartDiscoveryBoundedByTimeout(t *testing.T) {
 					remaining = time.Until(deadline)
 				}).
 				Return(bson.M{}, context.DeadlineExceeded)
-			orig := newClient
-			t.Cleanup(func() { newClient = orig })
-			newClient = func(context.Context, *Config, *zap.Logger, bool) (client, error) { return main, nil }
 
 			cfg := createDefaultConfig().(*Config)
 			cfg.Timeout = tc.timeout
 			scraper := newMongodbScraper(receivertest.NewNopSettings(metadata.Type), cfg)
-			scraper.discoverMembers = true
-			require.NoError(t, scraper.start(t.Context(), componenttest.NewNopHost()))
+			scraper.client = main
+			scraper.connectMembers(t.Context())
 			require.Empty(t, scraper.members)
 
 			require.Equal(t, tc.wantDeadline, gotDeadline)
@@ -1155,6 +1152,7 @@ func TestScrapeLogsReportsPrimaryCurrentOpFailure(t *testing.T) {
 	primary.On("ServerStatus", mock.Anything, "admin").Return(bson.M{"host": "primary:27017"}, nil)
 	primary.On("CurrentOp", mock.Anything).Return([]bson.M(nil), errors.New("not authorized on admin to execute command"))
 	scraper.client = primary
+	scraper.membersSearched = true
 
 	_, err := scraper.scrapeLogs(t.Context())
 	require.NoError(t, err)
@@ -2011,4 +2009,13 @@ func TestCollectTopStatsBSONObjectTooLarge(t *testing.T) {
 	scraper.collectTopStats(t.Context(), pcommon.NewTimestampFromTime(time.Now()), errs)
 	require.NoError(t, errs.Combine())
 	require.Equal(t, 1, logs.FilterMessageSnippet("disable the mongodb.operation.time").Len())
+}
+
+func TestCollectIndexStatsSkipsSystemCollections(t *testing.T) {
+	scraper := newMongodbScraper(receivertest.NewNopSettings(metadata.Type), createDefaultConfig().(*Config))
+	// fakeClient has no IndexStats expectation: a call would panic.
+	scraper.client = &fakeClient{}
+	var errs scrapererror.ScrapeErrors
+	scraper.collectIndexStats(t.Context(), 0, "shop", "system.profile", &errs)
+	require.NoError(t, errs.Combine())
 }

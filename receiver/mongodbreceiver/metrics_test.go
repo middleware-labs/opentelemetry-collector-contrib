@@ -682,7 +682,7 @@ func TestRecordReplicaStatus(t *testing.T) {
 	errs := &scrapererror.ScrapeErrors{}
 	now := pcommon.NewTimestampFromTime(time.Now())
 
-	s.recordReplicaStatus(now, members, errs)
+	s.recordReplicaStatus(now, members, "rs0", errs)
 	require.NoError(t, errs.Combine())
 
 	m := findMetric(t, s.mb.Emit(), "mongodb.replica.status")
@@ -697,6 +697,14 @@ func TestRecordReplicaStatus(t *testing.T) {
 		state, ok := dps.At(i).Attributes().Get("mongodb.replica.state")
 		require.True(t, ok)
 		values[state.Str()] = dps.At(i).IntValue()
+	}
+	for i := 0; i < dps.Len(); i++ {
+		name, ok := dps.At(i).Attributes().Get("mongodb.replica.name")
+		require.True(t, ok)
+		require.Equal(t, "mongo-0:27017", name.Str(), "the name of the scraped member")
+		set, ok := dps.At(i).Attributes().Get("mongodb.replica_set.name")
+		require.True(t, ok)
+		require.Equal(t, "rs0", set.Str())
 	}
 	require.Equal(t, int64(1), values[metadata.AttributeMongodbReplicaStatePrimary.String()])
 	require.Equal(t, int64(0), values[metadata.AttributeMongodbReplicaStateSecondary.String()])
@@ -713,7 +721,7 @@ func TestRecordReplicaStatusWithoutSelf(t *testing.T) {
 	errs := &scrapererror.ScrapeErrors{}
 	now := pcommon.NewTimestampFromTime(time.Now())
 
-	s.recordReplicaStatus(now, bson.A{bson.D{bson.E{Key: replicaSetMemberStateKey, Value: int32(1)}}}, errs)
+	s.recordReplicaStatus(now, bson.A{bson.D{bson.E{Key: replicaSetMemberStateKey, Value: int32(1)}}}, "rs0", errs)
 
 	require.Error(t, errs.Combine())
 	require.Empty(t, metricNames(s.mb.Emit()))
@@ -1041,4 +1049,55 @@ func TestRecordFlushesPerSecondMissingCheckpointCount(t *testing.T) {
 	require.ErrorAs(t, errs.Combine(), &partial)
 	require.Equal(t, 1, partial.Failed)
 	require.Equal(t, 0, s.mb.Emit().MetricCount())
+}
+
+func TestRecordReplicaSetPlannedDelay(t *testing.T) {
+	s := newReplicaSetScraper(t)
+	s.config.MetricsBuilderConfig.Metrics.MongodbReplicaSetDelayPlanned.Enabled = true
+	s.mb = metadata.NewMetricsBuilder(s.config.MetricsBuilderConfig, receivertest.NewNopSettings(metadata.Type))
+	config := bson.D{{Key: "members", Value: bson.A{
+		bson.D{{Key: "host", Value: "a:27017"}, {Key: "secondaryDelaySecs", Value: int64(0)}},
+		bson.D{{Key: "host", Value: "b:27017"}, {Key: "secondaryDelaySecs", Value: int64(3600)}},
+		bson.D{{Key: "host", Value: "c:27017"}, {Key: "slaveDelay", Value: int32(60)}},
+	}}}
+
+	s.recordReplicaSetPlannedDelay(pcommon.NewTimestampFromTime(time.Now()), config)
+
+	m := findMetric(t, s.mb.Emit(), "mongodb.replica_set.delay.planned")
+	got := map[string]int64{}
+	for i := 0; i < m.Gauge().DataPoints().Len(); i++ {
+		dp := m.Gauge().DataPoints().At(i)
+		host, _ := dp.Attributes().Get("mongodb.replica.name")
+		got[host.Str()] = dp.IntValue()
+	}
+	require.Equal(t, map[string]int64{"b:27017": 3600, "c:27017": 60}, got, "members without a delay are left out")
+}
+
+func TestRecordWTCacheSize(t *testing.T) {
+	s := newReplicaSetScraper(t)
+	s.config.MetricsBuilderConfig.Metrics.MongodbCacheSize.Enabled = true
+	s.mb = metadata.NewMetricsBuilder(s.config.MetricsBuilderConfig, receivertest.NewNopSettings(metadata.Type))
+	doc := bson.M{"wiredTiger": bson.M{"cache": bson.M{
+		"bytes currently in the cache":     int64(500),
+		"tracked dirty bytes in the cache": int32(20),
+		"maximum bytes configured":         int64(1000),
+	}}}
+	errs := &scrapererror.ScrapeErrors{}
+
+	s.recordWTCacheSize(pcommon.NewTimestampFromTime(time.Now()), doc, errs)
+	require.NoError(t, errs.Combine())
+
+	m := findMetric(t, s.mb.Emit(), "mongodb.cache.size")
+	got := map[string]int64{}
+	for i := 0; i < m.Gauge().DataPoints().Len(); i++ {
+		dp := m.Gauge().DataPoints().At(i)
+		kind, _ := dp.Attributes().Get("mongodb.cache.size.type")
+		got[kind.Str()] = dp.IntValue()
+	}
+	require.Equal(t, map[string]int64{"used": 500, "dirty": 20, "limit": 1000}, got)
+
+	// A server without the WiredTiger cache is a partial error, not a panic.
+	errs = &scrapererror.ScrapeErrors{}
+	s.recordWTCacheSize(pcommon.NewTimestampFromTime(time.Now()), bson.M{}, errs)
+	require.Error(t, errs.Combine())
 }

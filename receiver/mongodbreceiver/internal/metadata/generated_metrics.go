@@ -230,6 +230,36 @@ var MapAttributeMongodbAssertType = map[string]AttributeMongodbAssertType{
 	"tripwire": AttributeMongodbAssertTypeTripwire,
 }
 
+// AttributeMongodbCacheSizeType specifies the value mongodb.cache.size.type attribute.
+type AttributeMongodbCacheSizeType int
+
+const (
+	_ AttributeMongodbCacheSizeType = iota
+	AttributeMongodbCacheSizeTypeUsed
+	AttributeMongodbCacheSizeTypeDirty
+	AttributeMongodbCacheSizeTypeLimit
+)
+
+// String returns the string representation of the AttributeMongodbCacheSizeType.
+func (av AttributeMongodbCacheSizeType) String() string {
+	switch av {
+	case AttributeMongodbCacheSizeTypeUsed:
+		return "used"
+	case AttributeMongodbCacheSizeTypeDirty:
+		return "dirty"
+	case AttributeMongodbCacheSizeTypeLimit:
+		return "limit"
+	}
+	return ""
+}
+
+// MapAttributeMongodbCacheSizeType is a helper map of string to AttributeMongodbCacheSizeType attribute value.
+var MapAttributeMongodbCacheSizeType = map[string]AttributeMongodbCacheSizeType{
+	"used":  AttributeMongodbCacheSizeTypeUsed,
+	"dirty": AttributeMongodbCacheSizeTypeDirty,
+	"limit": AttributeMongodbCacheSizeTypeLimit,
+}
+
 // AttributeMongodbGlobalLockQueueType specifies the value mongodb.global_lock.queue.type attribute.
 type AttributeMongodbGlobalLockQueueType int
 
@@ -535,6 +565,10 @@ var MetricsInfo = metricsInfo{
 		Name:       "mongodb.cache.operations",
 		Attributes: []string{"type"},
 	},
+	MongodbCacheSize: metricInfo{
+		Name:       "mongodb.cache.size",
+		Attributes: []string{"mongodb.cache.size.type"},
+	},
 	MongodbCollectionCount: metricInfo{
 		Name:       "mongodb.collection.count",
 		Attributes: []string{"db.namespace"},
@@ -701,7 +735,11 @@ var MetricsInfo = metricsInfo{
 	},
 	MongodbReplicaStatus: metricInfo{
 		Name:       "mongodb.replica.status",
-		Attributes: []string{"mongodb.replica.state"},
+		Attributes: []string{"mongodb.replica.state", "mongodb.replica.name", "mongodb.replica_set.name"},
+	},
+	MongodbReplicaSetDelayPlanned: metricInfo{
+		Name:       "mongodb.replica_set.delay.planned",
+		Attributes: []string{"mongodb.replica.name"},
 	},
 	MongodbReplicaSetHeadroom: metricInfo{
 		Name:       "mongodb.replica_set.headroom",
@@ -758,6 +796,7 @@ type metricsInfo struct {
 	MongodbActiveWrites                                metricInfo
 	MongodbAssertCount                                 metricInfo
 	MongodbCacheOperations                             metricInfo
+	MongodbCacheSize                                   metricInfo
 	MongodbCollectionCount                             metricInfo
 	MongodbCommandsRate                                metricInfo
 	MongodbConnectionCount                             metricInfo
@@ -807,6 +846,7 @@ type metricsInfo struct {
 	MongodbReplQueriesPerSec                           metricInfo
 	MongodbReplUpdatesPerSec                           metricInfo
 	MongodbReplicaStatus                               metricInfo
+	MongodbReplicaSetDelayPlanned                      metricInfo
 	MongodbReplicaSetHeadroom                          metricInfo
 	MongodbReplicaSetLag                               metricInfo
 	MongodbReplicaSetMemberCount                       metricInfo
@@ -1110,6 +1150,97 @@ func (m *metricMongodbCacheOperations) emit(metrics pmetric.MetricSlice) {
 
 func newMetricMongodbCacheOperations(cfg MongodbCacheOperationsMetricConfig) metricMongodbCacheOperations {
 	m := metricMongodbCacheOperations{config: cfg}
+
+	if cfg.Enabled {
+		m.data = pmetric.NewMetric()
+		m.init()
+	}
+	return m
+}
+
+type metricMongodbCacheSize struct {
+	data          pmetric.Metric               // data buffer for generated metric.
+	config        MongodbCacheSizeMetricConfig // metric config provided by user.
+	capacity      int                          // max observed number of data points added to the metric.
+	aggDataPoints []int64                      // slice containing number of aggregated datapoints at each index
+	dpIndex       map[uint64]int               // maps a data point's hash to its index, for O(1) dedup lookup.
+}
+
+// init fills mongodb.cache.size metric with initial data.
+func (m *metricMongodbCacheSize) init() {
+	m.data.SetName("mongodb.cache.size")
+	m.data.SetDescription("Size of the WiredTiger cache in bytes, as currently used, as dirty data and as the configured limit.")
+	m.data.SetUnit("By")
+	m.data.SetEmptyGauge()
+	m.data.Gauge().DataPoints().EnsureCapacity(m.capacity)
+	m.aggDataPoints = m.aggDataPoints[:0]
+	m.dpIndex = make(map[uint64]int, m.capacity)
+}
+
+func (m *metricMongodbCacheSize) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val int64, mongodbCacheSizeTypeAttributeValue string) {
+	if !m.config.Enabled {
+		return
+	}
+
+	dp := pmetric.NewNumberDataPoint()
+	dp.SetStartTimestamp(start)
+	dp.SetTimestamp(ts)
+	if slices.Contains(m.config.EnabledAttributes, MongodbCacheSizeMetricAttributeKeyMongodbCacheSizeType) {
+		dp.Attributes().PutStr("mongodb.cache.size.type", mongodbCacheSizeTypeAttributeValue)
+	}
+
+	var s string
+	key := dataPointKey(dp)
+	dps := m.data.Gauge().DataPoints()
+	if i, ok := m.dpIndex[key]; ok {
+		dpi := dps.At(i)
+		switch s = m.config.AggregationStrategy; s {
+		case AggregationStrategySum, AggregationStrategyAvg:
+			dpi.SetIntValue(dpi.IntValue() + val)
+			m.aggDataPoints[i] += 1
+			return
+		case AggregationStrategyMin:
+			if dpi.IntValue() > val {
+				dpi.SetIntValue(val)
+			}
+			return
+		case AggregationStrategyMax:
+			if dpi.IntValue() < val {
+				dpi.SetIntValue(val)
+			}
+			return
+		}
+	}
+
+	dp.SetIntValue(val)
+	m.aggDataPoints = append(m.aggDataPoints, 1)
+	m.dpIndex[key] = dps.Len()
+	dp.MoveTo(dps.AppendEmpty())
+}
+
+// updateCapacity saves max length of data point slices that will be used for the slice capacity.
+func (m *metricMongodbCacheSize) updateCapacity() {
+	if m.data.Gauge().DataPoints().Len() > m.capacity {
+		m.capacity = m.data.Gauge().DataPoints().Len()
+	}
+}
+
+// emit appends recorded metric data to a metrics slice and prepares it for recording another set of data points.
+func (m *metricMongodbCacheSize) emit(metrics pmetric.MetricSlice) {
+	if m.config.Enabled && m.data.Gauge().DataPoints().Len() > 0 {
+		if m.config.AggregationStrategy == AggregationStrategyAvg {
+			for i, aggCount := range m.aggDataPoints {
+				m.data.Gauge().DataPoints().At(i).SetIntValue(m.data.Gauge().DataPoints().At(i).IntValue() / aggCount)
+			}
+		}
+		m.updateCapacity()
+		m.data.MoveTo(metrics.AppendEmpty())
+		m.init()
+	}
+}
+
+func newMetricMongodbCacheSize(cfg MongodbCacheSizeMetricConfig) metricMongodbCacheSize {
+	m := metricMongodbCacheSize{config: cfg}
 
 	if cfg.Enabled {
 		m.data = pmetric.NewMetric()
@@ -4463,7 +4594,7 @@ func (m *metricMongodbReplicaStatus) init() {
 	m.dpIndex = make(map[uint64]int, m.capacity)
 }
 
-func (m *metricMongodbReplicaStatus) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val int64, mongodbReplicaStateAttributeValue string) {
+func (m *metricMongodbReplicaStatus) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val int64, mongodbReplicaStateAttributeValue string, mongodbReplicaNameAttributeValue string, mongodbReplicaSetNameAttributeValue string) {
 	if !m.config.Enabled {
 		return
 	}
@@ -4473,6 +4604,12 @@ func (m *metricMongodbReplicaStatus) recordDataPoint(start pcommon.Timestamp, ts
 	dp.SetTimestamp(ts)
 	if slices.Contains(m.config.EnabledAttributes, MongodbReplicaStatusMetricAttributeKeyMongodbReplicaState) {
 		dp.Attributes().PutStr("mongodb.replica.state", mongodbReplicaStateAttributeValue)
+	}
+	if slices.Contains(m.config.EnabledAttributes, MongodbReplicaStatusMetricAttributeKeyMongodbReplicaName) {
+		dp.Attributes().PutStr("mongodb.replica.name", mongodbReplicaNameAttributeValue)
+	}
+	if slices.Contains(m.config.EnabledAttributes, MongodbReplicaStatusMetricAttributeKeyMongodbReplicaSetName) {
+		dp.Attributes().PutStr("mongodb.replica_set.name", mongodbReplicaSetNameAttributeValue)
 	}
 
 	var s string
@@ -4527,6 +4664,97 @@ func (m *metricMongodbReplicaStatus) emit(metrics pmetric.MetricSlice) {
 
 func newMetricMongodbReplicaStatus(cfg MongodbReplicaStatusMetricConfig) metricMongodbReplicaStatus {
 	m := metricMongodbReplicaStatus{config: cfg}
+
+	if cfg.Enabled {
+		m.data = pmetric.NewMetric()
+		m.init()
+	}
+	return m
+}
+
+type metricMongodbReplicaSetDelayPlanned struct {
+	data          pmetric.Metric                            // data buffer for generated metric.
+	config        MongodbReplicaSetDelayPlannedMetricConfig // metric config provided by user.
+	capacity      int                                       // max observed number of data points added to the metric.
+	aggDataPoints []int64                                   // slice containing number of aggregated datapoints at each index
+	dpIndex       map[uint64]int                            // maps a data point's hash to its index, for O(1) dedup lookup.
+}
+
+// init fills mongodb.replica_set.delay.planned metric with initial data.
+func (m *metricMongodbReplicaSetDelayPlanned) init() {
+	m.data.SetName("mongodb.replica_set.delay.planned")
+	m.data.SetDescription("The delay a replica set member applies on purpose (secondaryDelaySecs). Reported by the primary, only for members with a delay.")
+	m.data.SetUnit("s")
+	m.data.SetEmptyGauge()
+	m.data.Gauge().DataPoints().EnsureCapacity(m.capacity)
+	m.aggDataPoints = m.aggDataPoints[:0]
+	m.dpIndex = make(map[uint64]int, m.capacity)
+}
+
+func (m *metricMongodbReplicaSetDelayPlanned) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val int64, mongodbReplicaNameAttributeValue string) {
+	if !m.config.Enabled {
+		return
+	}
+
+	dp := pmetric.NewNumberDataPoint()
+	dp.SetStartTimestamp(start)
+	dp.SetTimestamp(ts)
+	if slices.Contains(m.config.EnabledAttributes, MongodbReplicaSetDelayPlannedMetricAttributeKeyMongodbReplicaName) {
+		dp.Attributes().PutStr("mongodb.replica.name", mongodbReplicaNameAttributeValue)
+	}
+
+	var s string
+	key := dataPointKey(dp)
+	dps := m.data.Gauge().DataPoints()
+	if i, ok := m.dpIndex[key]; ok {
+		dpi := dps.At(i)
+		switch s = m.config.AggregationStrategy; s {
+		case AggregationStrategySum, AggregationStrategyAvg:
+			dpi.SetIntValue(dpi.IntValue() + val)
+			m.aggDataPoints[i] += 1
+			return
+		case AggregationStrategyMin:
+			if dpi.IntValue() > val {
+				dpi.SetIntValue(val)
+			}
+			return
+		case AggregationStrategyMax:
+			if dpi.IntValue() < val {
+				dpi.SetIntValue(val)
+			}
+			return
+		}
+	}
+
+	dp.SetIntValue(val)
+	m.aggDataPoints = append(m.aggDataPoints, 1)
+	m.dpIndex[key] = dps.Len()
+	dp.MoveTo(dps.AppendEmpty())
+}
+
+// updateCapacity saves max length of data point slices that will be used for the slice capacity.
+func (m *metricMongodbReplicaSetDelayPlanned) updateCapacity() {
+	if m.data.Gauge().DataPoints().Len() > m.capacity {
+		m.capacity = m.data.Gauge().DataPoints().Len()
+	}
+}
+
+// emit appends recorded metric data to a metrics slice and prepares it for recording another set of data points.
+func (m *metricMongodbReplicaSetDelayPlanned) emit(metrics pmetric.MetricSlice) {
+	if m.config.Enabled && m.data.Gauge().DataPoints().Len() > 0 {
+		if m.config.AggregationStrategy == AggregationStrategyAvg {
+			for i, aggCount := range m.aggDataPoints {
+				m.data.Gauge().DataPoints().At(i).SetIntValue(m.data.Gauge().DataPoints().At(i).IntValue() / aggCount)
+			}
+		}
+		m.updateCapacity()
+		m.data.MoveTo(metrics.AppendEmpty())
+		m.init()
+	}
+}
+
+func newMetricMongodbReplicaSetDelayPlanned(cfg MongodbReplicaSetDelayPlannedMetricConfig) metricMongodbReplicaSetDelayPlanned {
+	m := metricMongodbReplicaSetDelayPlanned{config: cfg}
 
 	if cfg.Enabled {
 		m.data = pmetric.NewMetric()
@@ -5520,6 +5748,7 @@ type MetricsBuilder struct {
 	metricMongodbActiveWrites                                metricMongodbActiveWrites
 	metricMongodbAssertCount                                 metricMongodbAssertCount
 	metricMongodbCacheOperations                             metricMongodbCacheOperations
+	metricMongodbCacheSize                                   metricMongodbCacheSize
 	metricMongodbCollectionCount                             metricMongodbCollectionCount
 	metricMongodbCommandsRate                                metricMongodbCommandsRate
 	metricMongodbConnectionCount                             metricMongodbConnectionCount
@@ -5569,6 +5798,7 @@ type MetricsBuilder struct {
 	metricMongodbReplQueriesPerSec                           metricMongodbReplQueriesPerSec
 	metricMongodbReplUpdatesPerSec                           metricMongodbReplUpdatesPerSec
 	metricMongodbReplicaStatus                               metricMongodbReplicaStatus
+	metricMongodbReplicaSetDelayPlanned                      metricMongodbReplicaSetDelayPlanned
 	metricMongodbReplicaSetHeadroom                          metricMongodbReplicaSetHeadroom
 	metricMongodbReplicaSetLag                               metricMongodbReplicaSetLag
 	metricMongodbReplicaSetMemberCount                       metricMongodbReplicaSetMemberCount
@@ -5612,6 +5842,7 @@ func NewMetricsBuilder(mbc MetricsBuilderConfig, settings receiver.Settings, opt
 		metricMongodbActiveWrites:                                newMetricMongodbActiveWrites(mbc.Metrics.MongodbActiveWrites),
 		metricMongodbAssertCount:                                 newMetricMongodbAssertCount(mbc.Metrics.MongodbAssertCount),
 		metricMongodbCacheOperations:                             newMetricMongodbCacheOperations(mbc.Metrics.MongodbCacheOperations),
+		metricMongodbCacheSize:                                   newMetricMongodbCacheSize(mbc.Metrics.MongodbCacheSize),
 		metricMongodbCollectionCount:                             newMetricMongodbCollectionCount(mbc.Metrics.MongodbCollectionCount),
 		metricMongodbCommandsRate:                                newMetricMongodbCommandsRate(mbc.Metrics.MongodbCommandsRate),
 		metricMongodbConnectionCount:                             newMetricMongodbConnectionCount(mbc.Metrics.MongodbConnectionCount),
@@ -5661,6 +5892,7 @@ func NewMetricsBuilder(mbc MetricsBuilderConfig, settings receiver.Settings, opt
 		metricMongodbReplQueriesPerSec:                           newMetricMongodbReplQueriesPerSec(mbc.Metrics.MongodbReplQueriesPerSec),
 		metricMongodbReplUpdatesPerSec:                           newMetricMongodbReplUpdatesPerSec(mbc.Metrics.MongodbReplUpdatesPerSec),
 		metricMongodbReplicaStatus:                               newMetricMongodbReplicaStatus(mbc.Metrics.MongodbReplicaStatus),
+		metricMongodbReplicaSetDelayPlanned:                      newMetricMongodbReplicaSetDelayPlanned(mbc.Metrics.MongodbReplicaSetDelayPlanned),
 		metricMongodbReplicaSetHeadroom:                          newMetricMongodbReplicaSetHeadroom(mbc.Metrics.MongodbReplicaSetHeadroom),
 		metricMongodbReplicaSetLag:                               newMetricMongodbReplicaSetLag(mbc.Metrics.MongodbReplicaSetLag),
 		metricMongodbReplicaSetMemberCount:                       newMetricMongodbReplicaSetMemberCount(mbc.Metrics.MongodbReplicaSetMemberCount),
@@ -5787,6 +6019,7 @@ func (mb *MetricsBuilder) EmitForResource(options ...ResourceMetricsOption) {
 	mb.metricMongodbActiveWrites.emit(ils.Metrics())
 	mb.metricMongodbAssertCount.emit(ils.Metrics())
 	mb.metricMongodbCacheOperations.emit(ils.Metrics())
+	mb.metricMongodbCacheSize.emit(ils.Metrics())
 	mb.metricMongodbCollectionCount.emit(ils.Metrics())
 	mb.metricMongodbCommandsRate.emit(ils.Metrics())
 	mb.metricMongodbConnectionCount.emit(ils.Metrics())
@@ -5836,6 +6069,7 @@ func (mb *MetricsBuilder) EmitForResource(options ...ResourceMetricsOption) {
 	mb.metricMongodbReplQueriesPerSec.emit(ils.Metrics())
 	mb.metricMongodbReplUpdatesPerSec.emit(ils.Metrics())
 	mb.metricMongodbReplicaStatus.emit(ils.Metrics())
+	mb.metricMongodbReplicaSetDelayPlanned.emit(ils.Metrics())
 	mb.metricMongodbReplicaSetHeadroom.emit(ils.Metrics())
 	mb.metricMongodbReplicaSetLag.emit(ils.Metrics())
 	mb.metricMongodbReplicaSetMemberCount.emit(ils.Metrics())
@@ -5899,6 +6133,11 @@ func (mb *MetricsBuilder) RecordMongodbAssertCountDataPoint(ts pcommon.Timestamp
 // RecordMongodbCacheOperationsDataPoint adds a data point to mongodb.cache.operations metric.
 func (mb *MetricsBuilder) RecordMongodbCacheOperationsDataPoint(ts pcommon.Timestamp, val int64, typeAttributeValue AttributeType) {
 	mb.metricMongodbCacheOperations.recordDataPoint(mb.startTime, ts, val, typeAttributeValue.String())
+}
+
+// RecordMongodbCacheSizeDataPoint adds a data point to mongodb.cache.size metric.
+func (mb *MetricsBuilder) RecordMongodbCacheSizeDataPoint(ts pcommon.Timestamp, val int64, mongodbCacheSizeTypeAttributeValue AttributeMongodbCacheSizeType) {
+	mb.metricMongodbCacheSize.recordDataPoint(mb.startTime, ts, val, mongodbCacheSizeTypeAttributeValue.String())
 }
 
 // RecordMongodbCollectionCountDataPoint adds a data point to mongodb.collection.count metric.
@@ -6142,8 +6381,13 @@ func (mb *MetricsBuilder) RecordMongodbReplUpdatesPerSecDataPoint(ts pcommon.Tim
 }
 
 // RecordMongodbReplicaStatusDataPoint adds a data point to mongodb.replica.status metric.
-func (mb *MetricsBuilder) RecordMongodbReplicaStatusDataPoint(ts pcommon.Timestamp, val int64, mongodbReplicaStateAttributeValue AttributeMongodbReplicaState) {
-	mb.metricMongodbReplicaStatus.recordDataPoint(mb.startTime, ts, val, mongodbReplicaStateAttributeValue.String())
+func (mb *MetricsBuilder) RecordMongodbReplicaStatusDataPoint(ts pcommon.Timestamp, val int64, mongodbReplicaStateAttributeValue AttributeMongodbReplicaState, mongodbReplicaNameAttributeValue string, mongodbReplicaSetNameAttributeValue string) {
+	mb.metricMongodbReplicaStatus.recordDataPoint(mb.startTime, ts, val, mongodbReplicaStateAttributeValue.String(), mongodbReplicaNameAttributeValue, mongodbReplicaSetNameAttributeValue)
+}
+
+// RecordMongodbReplicaSetDelayPlannedDataPoint adds a data point to mongodb.replica_set.delay.planned metric.
+func (mb *MetricsBuilder) RecordMongodbReplicaSetDelayPlannedDataPoint(ts pcommon.Timestamp, val int64, mongodbReplicaNameAttributeValue string) {
+	mb.metricMongodbReplicaSetDelayPlanned.recordDataPoint(mb.startTime, ts, val, mongodbReplicaNameAttributeValue)
 }
 
 // RecordMongodbReplicaSetHeadroomDataPoint adds a data point to mongodb.replica_set.headroom metric.

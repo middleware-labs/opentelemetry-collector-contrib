@@ -44,6 +44,7 @@ var (
 const (
 	adminDatabase               = "admin"
 	replSetGetStatusCommand     = "replSetGetStatus"
+	replSetGetConfigCommand     = "replSetGetConfig"
 	defaultServiceName          = "unknown_service:mongodb"
 	namespaceKey                = "ns"
 	commandKey                  = "command"
@@ -93,13 +94,13 @@ type mongodbScraper struct {
 	logger *zap.Logger
 	config *Config
 	client client
-	// members are the replica set members found at start, each with a client pinned to that node.
-	// When there are any, query samples come only from them, so an election cannot make the main
-	// client, which follows the primary, report a node that a member client already reports.
+	// members are the replica set members found on the first query sample scrape, each with a
+	// client pinned to that node. When there are any, query samples come only from them, so an
+	// election cannot make the main client, which follows the primary, report a node that a member
+	// client already reports.
 	members []*member
-	// discoverMembers is set on the scraper that collects query samples, the only one that uses
-	// member clients.
-	discoverMembers       bool
+	// membersSearched is set once the first query sample scrape has looked for members.
+	membersSearched       bool
 	mongoVersion          *version.Version
 	mb                    *metadata.MetricsBuilder
 	lb                    *metadata.LogsBuilder
@@ -153,20 +154,25 @@ func (s *mongodbScraper) start(ctx context.Context, _ component.Host) error {
 		return fmt.Errorf("create mongo client: %w", err)
 	}
 	s.client = c
+	return nil
+}
 
-	if !s.discoverMembers {
-		return nil
-	}
+// connectMembers finds the replica set members and connects to each one. It runs on the first
+// query sample scrape and not in start, because receivers start one after another before the
+// collector runs: an unreachable server would hold the whole collector for the driver's 30 second
+// server selection timeout.
+func (s *mongodbScraper) connectMembers(ctx context.Context) {
+	s.membersSearched = true
 	if reason := s.config.secondaryDiscoverySkipReason(); reason != "" {
 		s.logger.Info("skipping replica set member discovery, scraping only the configured host",
 			zap.String("reason", reason))
-		return nil
+		return
 	}
 
 	hosts, err := s.discoverMemberHosts(ctx)
 	if err != nil {
 		s.logger.Warn("failed to discover replica set members, scraping only the configured host", zap.Error(err))
-		return nil
+		return
 	}
 
 	for _, h := range hosts {
@@ -181,7 +187,6 @@ func (s *mongodbScraper) start(ctx context.Context, _ component.Host) error {
 		s.members = append(s.members, &member{host: h, client: c})
 		s.logger.Info("scraping discovered replica set member", zap.String("host", h))
 	}
-	return nil
 }
 
 // member is a replica set member with a client connected directly to it. The client stays on that
@@ -278,6 +283,9 @@ func (s *mongodbScraper) forEachMember(ctx context.Context, fn func(ctx context.
 func (s *mongodbScraper) scrapeLogs(ctx context.Context) (plog.Logs, error) {
 	now := pcommon.NewTimestampFromTime(time.Now())
 
+	if !s.membersSearched {
+		s.connectMembers(ctx)
+	}
 	if len(s.members) == 0 {
 		s.scrapeLogsFromClient(ctx, s.client, now)
 		return s.lb.Emit(), nil
@@ -870,7 +878,8 @@ func (s *mongodbScraper) collectReplicaSetMetrics(ctx context.Context, now pcomm
 	}
 
 	if metrics.MongodbReplicaSetHeadroom.Enabled || metrics.MongodbReplicaSetLag.Enabled ||
-		metrics.MongodbReplicaSetMemberCount.Enabled || metrics.MongodbReplicaStatus.Enabled {
+		metrics.MongodbReplicaSetMemberCount.Enabled || metrics.MongodbReplicaStatus.Enabled ||
+		metrics.MongodbReplicaSetDelayPlanned.Enabled {
 		s.collectReplicaSetStatus(ctx, now, oplogWindow, hasOplogWindow, errs)
 	}
 }
@@ -914,7 +923,8 @@ func (s *mongodbScraper) collectReplicaSetStatus(ctx context.Context, now pcommo
 	metrics := s.config.MetricsBuilderConfig.Metrics
 	// Headroom is left out when the oplog window is missing, as collectOplogWindow already counted it.
 	failed := countEnabled(metrics.MongodbReplicaSetMemberCount.Enabled, metrics.MongodbReplicaStatus.Enabled,
-		metrics.MongodbReplicaSetLag.Enabled, metrics.MongodbReplicaSetHeadroom.Enabled && hasOplogWindow)
+		metrics.MongodbReplicaSetLag.Enabled, metrics.MongodbReplicaSetHeadroom.Enabled && hasOplogWindow,
+		metrics.MongodbReplicaSetDelayPlanned.Enabled)
 
 	status, err := s.client.RunCommand(ctx, adminDatabase, bson.M{replSetGetStatusCommand: 1})
 	if err != nil {
@@ -933,7 +943,7 @@ func (s *mongodbScraper) collectReplicaSetStatus(ctx context.Context, now pcommo
 	}
 
 	if s.config.MetricsBuilderConfig.Metrics.MongodbReplicaStatus.Enabled {
-		s.recordReplicaStatus(now, members, errs)
+		s.recordReplicaStatus(now, members, getValue[string](status, replicaSetNameKey), errs)
 	}
 
 	// Lag and headroom are only reported by the primary. A secondary sees the other members
@@ -951,10 +961,27 @@ func (s *mongodbScraper) collectReplicaSetStatus(ctx context.Context, now pcommo
 	if hasOplogWindow && s.config.MetricsBuilderConfig.Metrics.MongodbReplicaSetHeadroom.Enabled {
 		s.recordReplicaSetHeadroom(now, lags, oplogWindow)
 	}
+
+	if s.config.MetricsBuilderConfig.Metrics.MongodbReplicaSetDelayPlanned.Enabled {
+		s.collectReplicaSetPlannedDelay(ctx, now, errs)
+	}
+}
+
+// collectReplicaSetPlannedDelay reads the configured member delays. The delay is configuration
+// the primary holds for the whole set, so it is read there only.
+func (s *mongodbScraper) collectReplicaSetPlannedDelay(ctx context.Context, now pcommon.Timestamp, errs *scrapererror.ScrapeErrors) {
+	config, err := s.client.RunCommand(ctx, adminDatabase, bson.M{replSetGetConfigCommand: 1})
+	if err != nil {
+		s.reportReplicationError(err, "failed to fetch replica set configuration", 1, errs)
+		return
+	}
+	s.recordReplicaSetPlannedDelay(now, getValue[any](config, replicaSetConfigKey))
 }
 
 func (s *mongodbScraper) collectIndexStats(ctx context.Context, now pcommon.Timestamp, databaseName, collectionName string, errs *scrapererror.ScrapeErrors) {
-	if databaseName == "local" {
+	// system.* (e.g. system.profile) is not covered by the clusterMonitor indexStats privilege,
+	// so asking for it fails with "not authorized" on every scrape.
+	if databaseName == "local" || strings.HasPrefix(collectionName, "system.") {
 		return
 	}
 	indexStats, err := s.client.IndexStats(ctx, databaseName, collectionName)
@@ -1105,6 +1132,10 @@ func (s *mongodbScraper) recordAdminStats(now pcommon.Timestamp, document bson.M
 		s.recordWTCacheBytes(now, document, errs)
 	}
 
+	if s.config.MetricsBuilderConfig.Metrics.MongodbCacheSize.Enabled {
+		s.recordWTCacheSize(now, document, errs)
+	}
+
 	if s.config.MetricsBuilderConfig.Metrics.MongodbWtLogWrite.Enabled {
 		s.recordWTLogWrite(now, document, errs)
 	}
@@ -1151,7 +1182,7 @@ func (s *mongodbScraper) recordIndexStats(now pcommon.Timestamp, indexStats []bs
 }
 
 // discoverMemberHosts runs findMemberHosts within the configured timeout, so a deployment with no
-// reachable primary delays start by at most timeout rather than the driver's server selection default.
+// reachable primary delays the first query sample scrape by at most timeout.
 func (s *mongodbScraper) discoverMemberHosts(ctx context.Context) ([]string, error) {
 	if s.config.Timeout > 0 {
 		var cancel context.CancelFunc

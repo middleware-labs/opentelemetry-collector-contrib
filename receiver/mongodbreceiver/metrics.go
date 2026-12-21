@@ -427,6 +427,27 @@ func (s *mongodbScraper) recordWTCacheBytes(now pcommon.Timestamp, doc bson.M, e
 	s.mb.RecordMongodbWtcacheBytesReadDataPoint(now, val)
 }
 
+// wtCacheSizePaths maps each cache size type to its serverStatus.wiredTiger.cache field.
+var wtCacheSizePaths = []struct {
+	field    string
+	sizeType metadata.AttributeMongodbCacheSizeType
+}{
+	{"bytes currently in the cache", metadata.AttributeMongodbCacheSizeTypeUsed},
+	{"tracked dirty bytes in the cache", metadata.AttributeMongodbCacheSizeTypeDirty},
+	{"maximum bytes configured", metadata.AttributeMongodbCacheSizeTypeLimit},
+}
+
+func (s *mongodbScraper) recordWTCacheSize(now pcommon.Timestamp, doc bson.M, errs *scrapererror.ScrapeErrors) {
+	for _, path := range wtCacheSizePaths {
+		val, err := collectMetric(doc, []string{"wiredTiger", "cache", path.field})
+		if err != nil {
+			errs.AddPartial(1, fmt.Errorf(collectMetricError, "mongodb.cache.size", err))
+			continue
+		}
+		s.mb.RecordMongodbCacheSizeDataPoint(now, val, path.sizeType)
+	}
+}
+
 const storageEngineWiredTiger = "wiredTiger"
 
 // isWiredTiger reports whether serverStatus indicates the WiredTiger storage engine.
@@ -836,6 +857,13 @@ const (
 	replicaSetMemberOptimeKey  = "optimeDate"
 	replicaSetMemberSelfKey    = "self"
 	replicaSetMemberStateKey   = "state"
+	replicaSetNameKey          = "set"
+	replicaSetConfigKey        = "config"
+	replicaSetConfigMembersKey = "members"
+	replicaSetConfigHostKey    = "host"
+	// MongoDB 5.0 renamed slaveDelay to secondaryDelaySecs.
+	replicaSetConfigDelayKey    = "secondaryDelaySecs"
+	replicaSetConfigOldDelayKey = "slaveDelay"
 )
 
 // replicaSetMemberStates maps every member state MongoDB reports to its attribute value. The
@@ -913,7 +941,7 @@ func (s *mongodbScraper) recordReplicaSetMemberCount(now pcommon.Timestamp, memb
 
 // recordReplicaStatus emits a data point for every known state, valued 1 for the state
 // the scraped instance is currently in and 0 for the rest, so each state is its own timeseries.
-func (s *mongodbScraper) recordReplicaStatus(now pcommon.Timestamp, members bson.A, errs *scrapererror.ScrapeErrors) {
+func (s *mongodbScraper) recordReplicaStatus(now pcommon.Timestamp, members bson.A, replicaSetName string, errs *scrapererror.ScrapeErrors) {
 	metricName := "mongodb.replica.status"
 	member, ok := replicaSetSelf(members)
 	if !ok {
@@ -930,7 +958,7 @@ func (s *mongodbScraper) recordReplicaStatus(now pcommon.Timestamp, members bson
 		if state == current {
 			value = 1
 		}
-		s.mb.RecordMongodbReplicaStatusDataPoint(now, value, state)
+		s.mb.RecordMongodbReplicaStatusDataPoint(now, value, state, getValue[string](member, replicaSetMemberNameKey), replicaSetName)
 	}
 }
 
@@ -939,6 +967,20 @@ func (s *mongodbScraper) recordReplicaSetLag(now pcommon.Timestamp, lags []repli
 		s.mb.RecordMongodbReplicaSetLagDataPoint(now, lag.applied, lag.member, metadata.AttributeMongodbReplicaSetLagTypeApplied)
 		if lag.hasDurable {
 			s.mb.RecordMongodbReplicaSetLagDataPoint(now, lag.durable, lag.member, metadata.AttributeMongodbReplicaSetLagTypeDurable)
+		}
+	}
+}
+
+// recordReplicaSetPlannedDelay emits the on-purpose delay of every member that has one.
+func (s *mongodbScraper) recordReplicaSetPlannedDelay(now pcommon.Timestamp, config any) {
+	members := getValue[bson.A](config, replicaSetConfigMembersKey)
+	for _, member := range members {
+		delay := getInt64Value(member, replicaSetConfigDelayKey)
+		if delay == 0 {
+			delay = getInt64Value(member, replicaSetConfigOldDelayKey)
+		}
+		if delay > 0 {
+			s.mb.RecordMongodbReplicaSetDelayPlannedDataPoint(now, delay, getValue[string](member, replicaSetConfigHostKey))
 		}
 	}
 }

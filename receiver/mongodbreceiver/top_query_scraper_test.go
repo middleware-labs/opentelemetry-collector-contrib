@@ -752,3 +752,9 @@ func keysOf(d bson.D) []string {
 	}
 	return out
 }
+
+func TestEntryDurationSeconds(t *testing.T) {
+	require.InDelta(t, 0.250, entryDurationSeconds(&slowQueryEntry{Millis: 250, CPUNanos: 1_000}), 1e-9)
+	require.InDelta(t, 0.000200, entryDurationSeconds(&slowQueryEntry{Millis: 0, CPUNanos: 200_000}), 1e-9, "sub-millisecond operations use CPU time")
+	require.Zero(t, entryDurationSeconds(&slowQueryEntry{}))
+}

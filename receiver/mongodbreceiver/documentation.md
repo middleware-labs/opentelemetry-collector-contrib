@@ -318,6 +318,20 @@ The number of assertions raised since the server process started.
 | ---- | ----------- | ------ | ----------------- | ------------------- |
 | mongodb.assert.type | The type of assertion raised by the server. | Str: ``msg``, ``regular``, ``user``, ``warning``, ``tripwire`` | Recommended | - |
 
+### mongodb.cache.size
+
+Size of the WiredTiger cache in bytes, as currently used, as dirty data and as the configured limit.
+
+| Unit | Metric Type | Value Type | Stability |
+| ---- | ----------- | ---------- | --------- |
+| By | Gauge | Int | Development |
+
+#### Attributes
+
+| Name | Description | Values | Requirement Level | Semantic Convention |
+| ---- | ----------- | ------ | ----------------- | ------------------- |
+| mongodb.cache.size.type | Which WiredTiger cache size the value is. | Str: ``used``, ``dirty``, ``limit`` | Recommended | - |
+
 ### mongodb.commands.rate
 
 The number of commands executed per second.
@@ -623,6 +637,22 @@ A timeseries is produced for every possible state. The value is 1 for the state 
 | Name | Description | Values | Requirement Level | Semantic Convention |
 | ---- | ----------- | ------ | ----------------- | ------------------- |
 | mongodb.replica.state | The state of a replica within the replica set. | Str: ``startup``, ``primary``, ``secondary``, ``recovering``, ``startup2``, ``unknown``, ``arbiter``, ``down``, ``rollback``, ``removed`` | Recommended | - |
+| mongodb.replica.name | The name of the replica, in host:port form. | Any Str | Recommended | - |
+| mongodb.replica_set.name | The name of the replica set. | Any Str | Recommended | - |
+
+### mongodb.replica_set.delay.planned
+
+The delay a replica set member applies on purpose (secondaryDelaySecs). Reported by the primary, only for members with a delay.
+
+| Unit | Metric Type | Value Type | Stability |
+| ---- | ----------- | ---------- | --------- |
+| s | Gauge | Int | Development |
+
+#### Attributes
+
+| Name | Description | Values | Requirement Level | Semantic Convention |
+| ---- | ----------- | ------ | ----------------- | ------------------- |
+| mongodb.replica.name | The name of the replica, in host:port form. | Any Str | Recommended | - |
 
 ### mongodb.replica_set.headroom
 

@@ -11,6 +11,9 @@ all_set:
     mongodb.cache.operations:
       enabled: true
       attributes: ["type"]
+    mongodb.cache.size:
+      enabled: true
+      attributes: ["mongodb.cache.size.type"]
     mongodb.collection.count:
       enabled: true
       attributes: ["db.namespace"]
@@ -129,7 +132,10 @@ all_set:
       enabled: true
     mongodb.replica.status:
       enabled: true
-      attributes: ["mongodb.replica.state"]
+      attributes: ["mongodb.replica.state","mongodb.replica.name","mongodb.replica_set.name"]
+    mongodb.replica_set.delay.planned:
+      enabled: true
+      attributes: ["mongodb.replica.name"]
     mongodb.replica_set.headroom:
       enabled: true
       attributes: ["mongodb.replica.name"]
@@ -192,6 +198,9 @@ reaggregate_set:
       enabled: true
       attributes: []
     mongodb.cache.operations:
+      enabled: true
+      attributes: []
+    mongodb.cache.size:
       enabled: true
       attributes: []
     mongodb.collection.count:
@@ -311,6 +320,9 @@ reaggregate_set:
     mongodb.repl_updates_per_sec:
       enabled: true
     mongodb.replica.status:
+      enabled: true
+      attributes: []
+    mongodb.replica_set.delay.planned:
       enabled: true
       attributes: []
     mongodb.replica_set.headroom:
@@ -377,6 +389,9 @@ none_set:
     mongodb.cache.operations:
       enabled: false
       attributes: ["type"]
+    mongodb.cache.size:
+      enabled: false
+      attributes: ["mongodb.cache.size.type"]
     mongodb.collection.count:
       enabled: false
       attributes: ["db.namespace"]
@@ -495,7 +510,10 @@ none_set:
       enabled: false
     mongodb.replica.status:
       enabled: false
-      attributes: ["mongodb.replica.state"]
+      attributes: ["mongodb.replica.state","mongodb.replica.name","mongodb.replica_set.name"]
+    mongodb.replica_set.delay.planned:
+      enabled: false
+      attributes: ["mongodb.replica.name"]
     mongodb.replica_set.headroom:
       enabled: false
       attributes: ["mongodb.replica.name"]
