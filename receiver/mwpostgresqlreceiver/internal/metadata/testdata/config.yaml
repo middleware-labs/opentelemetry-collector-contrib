@@ -80,9 +80,20 @@ all_set:
     postgresql.query.total_exec_time:
       enabled: true
       attributes: ["query_text","query_id"]
+    postgresql.replica.delay.planned:
+      enabled: true
+    postgresql.replica.lag:
+      enabled: true
+      attributes: ["postgresql.replication.source"]
+    postgresql.replica.streaming:
+      enabled: true
+      attributes: ["postgresql.replication.source"]
     postgresql.replication.data_delay:
       enabled: true
       attributes: ["replication_client"]
+    postgresql.replication.slot.retained:
+      enabled: true
+      attributes: ["postgresql.replication.slot.name","postgresql.replication.slot.type","postgresql.replication.slot.active"]
     postgresql.rollbacks:
       enabled: true
     postgresql.rows:
@@ -119,6 +130,8 @@ all_set:
     postgresql.toast.index.blocks_read:
       enabled: true
     postgresql.toast.size:
+      enabled: true
+    postgresql.transaction_id.age:
       enabled: true
     postgresql.transactions.duration.max:
       enabled: true
@@ -251,7 +264,18 @@ reaggregate_set:
     postgresql.query.total_exec_time:
       enabled: true
       attributes: []
+    postgresql.replica.delay.planned:
+      enabled: true
+    postgresql.replica.lag:
+      enabled: true
+      attributes: []
+    postgresql.replica.streaming:
+      enabled: true
+      attributes: []
     postgresql.replication.data_delay:
+      enabled: true
+      attributes: []
+    postgresql.replication.slot.retained:
       enabled: true
       attributes: []
     postgresql.rollbacks:
@@ -290,6 +314,8 @@ reaggregate_set:
     postgresql.toast.index.blocks_read:
       enabled: true
     postgresql.toast.size:
+      enabled: true
+    postgresql.transaction_id.age:
       enabled: true
     postgresql.transactions.duration.max:
       enabled: true
@@ -422,9 +448,20 @@ none_set:
     postgresql.query.total_exec_time:
       enabled: false
       attributes: ["query_text","query_id"]
+    postgresql.replica.delay.planned:
+      enabled: false
+    postgresql.replica.lag:
+      enabled: false
+      attributes: ["postgresql.replication.source"]
+    postgresql.replica.streaming:
+      enabled: false
+      attributes: ["postgresql.replication.source"]
     postgresql.replication.data_delay:
       enabled: false
       attributes: ["replication_client"]
+    postgresql.replication.slot.retained:
+      enabled: false
+      attributes: ["postgresql.replication.slot.name","postgresql.replication.slot.type","postgresql.replication.slot.active"]
     postgresql.rollbacks:
       enabled: false
     postgresql.rows:
@@ -461,6 +498,8 @@ none_set:
     postgresql.toast.index.blocks_read:
       enabled: false
     postgresql.toast.size:
+      enabled: false
+    postgresql.transaction_id.age:
       enabled: false
     postgresql.transactions.duration.max:
       enabled: false

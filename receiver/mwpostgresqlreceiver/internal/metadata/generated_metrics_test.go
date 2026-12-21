@@ -80,7 +80,10 @@ func TestMetricsBuilder(t *testing.T) {
 			aggMap["postgresql.operations"] = mb.metricPostgresqlOperations.config.AggregationStrategy
 			aggMap["postgresql.query.count"] = mb.metricPostgresqlQueryCount.config.AggregationStrategy
 			aggMap["postgresql.query.total_exec_time"] = mb.metricPostgresqlQueryTotalExecTime.config.AggregationStrategy
+			aggMap["postgresql.replica.lag"] = mb.metricPostgresqlReplicaLag.config.AggregationStrategy
+			aggMap["postgresql.replica.streaming"] = mb.metricPostgresqlReplicaStreaming.config.AggregationStrategy
 			aggMap["postgresql.replication.data_delay"] = mb.metricPostgresqlReplicationDataDelay.config.AggregationStrategy
+			aggMap["postgresql.replication.slot.retained"] = mb.metricPostgresqlReplicationSlotRetained.config.AggregationStrategy
 			aggMap["postgresql.rows"] = mb.metricPostgresqlRows.config.AggregationStrategy
 			aggMap["postgresql.rows_deleted"] = mb.metricPostgresqlRowsDeleted.config.AggregationStrategy
 			aggMap["postgresql.rows_fetched"] = mb.metricPostgresqlRowsFetched.config.AggregationStrategy
@@ -275,12 +278,42 @@ func TestMetricsBuilder(t *testing.T) {
 			}
 			defaultMetricsCount++
 			allMetricsCount++
+			mb.RecordPostgresqlReplicaDelayPlannedDataPoint(ts, 1)
+			defaultMetricsCount++
+			allMetricsCount++
+			mb.RecordPostgresqlReplicaLagDataPoint(ts, 1, "postgresql.replication.source-val")
+			if tt.name == "reaggregate_set" {
+				mb.RecordPostgresqlReplicaLagDataPoint(ts, 3, "postgresql.replication.source-val-2")
+				// a different timestamp is a different key: must not merge with the above.
+				mb.RecordPostgresqlReplicaLagDataPoint(ts+1, 3, "postgresql.replication.source-val-2")
+				assert.Equal(t, 2, mb.metricPostgresqlReplicaLag.data.Gauge().DataPoints().Len())
+			}
+			defaultMetricsCount++
+			allMetricsCount++
+			mb.RecordPostgresqlReplicaStreamingDataPoint(ts, 1, "postgresql.replication.source-val")
+			if tt.name == "reaggregate_set" {
+				mb.RecordPostgresqlReplicaStreamingDataPoint(ts, 3, "postgresql.replication.source-val-2")
+				// a different timestamp is a different key: must not merge with the above.
+				mb.RecordPostgresqlReplicaStreamingDataPoint(ts+1, 3, "postgresql.replication.source-val-2")
+				assert.Equal(t, 2, mb.metricPostgresqlReplicaStreaming.data.Gauge().DataPoints().Len())
+			}
+			defaultMetricsCount++
+			allMetricsCount++
 			mb.RecordPostgresqlReplicationDataDelayDataPoint(ts, 1, "replication_client-val")
 			if tt.name == "reaggregate_set" {
 				mb.RecordPostgresqlReplicationDataDelayDataPoint(ts, 3, "replication_client-val-2")
 				// a different timestamp is a different key: must not merge with the above.
 				mb.RecordPostgresqlReplicationDataDelayDataPoint(ts+1, 3, "replication_client-val-2")
 				assert.Equal(t, 2, mb.metricPostgresqlReplicationDataDelay.data.Gauge().DataPoints().Len())
+			}
+			defaultMetricsCount++
+			allMetricsCount++
+			mb.RecordPostgresqlReplicationSlotRetainedDataPoint(ts, 1, "postgresql.replication.slot.name-val", AttributePostgresqlReplicationSlotTypePhysical, true)
+			if tt.name == "reaggregate_set" {
+				mb.RecordPostgresqlReplicationSlotRetainedDataPoint(ts, 3, "postgresql.replication.slot.name-val-2", AttributePostgresqlReplicationSlotTypeLogical, false)
+				// a different timestamp is a different key: must not merge with the above.
+				mb.RecordPostgresqlReplicationSlotRetainedDataPoint(ts+1, 3, "postgresql.replication.slot.name-val-2", AttributePostgresqlReplicationSlotTypeLogical, false)
+				assert.Equal(t, 2, mb.metricPostgresqlReplicationSlotRetained.data.Gauge().DataPoints().Len())
 			}
 			defaultMetricsCount++
 			allMetricsCount++
@@ -362,6 +395,9 @@ func TestMetricsBuilder(t *testing.T) {
 			mb.RecordPostgresqlToastSizeDataPoint(ts, 1)
 			defaultMetricsCount++
 			allMetricsCount++
+			mb.RecordPostgresqlTransactionIDAgeDataPoint(ts, 1)
+			defaultMetricsCount++
+			allMetricsCount++
 			mb.RecordPostgresqlTransactionsDurationMaxDataPoint(ts, 1)
 			defaultMetricsCount++
 			allMetricsCount++
@@ -432,7 +468,10 @@ func TestMetricsBuilder(t *testing.T) {
 				assert.Empty(t, mb.metricPostgresqlOperations.aggDataPoints)
 				assert.Empty(t, mb.metricPostgresqlQueryCount.aggDataPoints)
 				assert.Empty(t, mb.metricPostgresqlQueryTotalExecTime.aggDataPoints)
+				assert.Empty(t, mb.metricPostgresqlReplicaLag.aggDataPoints)
+				assert.Empty(t, mb.metricPostgresqlReplicaStreaming.aggDataPoints)
 				assert.Empty(t, mb.metricPostgresqlReplicationDataDelay.aggDataPoints)
+				assert.Empty(t, mb.metricPostgresqlReplicationSlotRetained.aggDataPoints)
 				assert.Empty(t, mb.metricPostgresqlRows.aggDataPoints)
 				assert.Empty(t, mb.metricPostgresqlRowsDeleted.aggDataPoints)
 				assert.Empty(t, mb.metricPostgresqlRowsFetched.aggDataPoints)
@@ -1353,6 +1392,102 @@ func TestMetricsBuilder(t *testing.T) {
 						_, ok = dp.Attributes().Get("query_id")
 						assert.False(t, ok)
 					}
+				case "postgresql.replica.delay.planned":
+					assert.False(t, validatedMetrics["postgresql.replica.delay.planned"], "Found a duplicate in the metrics slice: postgresql.replica.delay.planned")
+					validatedMetrics["postgresql.replica.delay.planned"] = true
+					assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+					assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
+					assert.Equal(t, "Delay the standby applies on purpose (recovery_min_apply_delay). Only on a server in recovery.", mi.Description())
+					assert.Equal(t, "s", mi.Unit())
+					dp := mi.Gauge().DataPoints().At(0)
+					assert.Equal(t, start, dp.StartTimestamp())
+					assert.Equal(t, ts, dp.Timestamp())
+					assert.Equal(t, pmetric.NumberDataPointValueTypeDouble, dp.ValueType())
+					assert.InDelta(t, float64(1), dp.DoubleValue(), 0.01)
+				case "postgresql.replica.lag":
+					if tt.name != "reaggregate_set" {
+						assert.False(t, validatedMetrics["postgresql.replica.lag"], "Found a duplicate in the metrics slice: postgresql.replica.lag")
+						validatedMetrics["postgresql.replica.lag"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, "Time a standby is behind its primary. 0 when the WAL receiver has replayed everything it received, otherwise the time since the last replayed transaction. Only on a server in recovery.", mi.Description())
+						assert.Equal(t, "s", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeDouble, dp.ValueType())
+						assert.InDelta(t, float64(1), dp.DoubleValue(), 0.01)
+						postgresqlReplicationSourceAttrVal, ok := dp.Attributes().Get("postgresql.replication.source")
+						assert.True(t, ok)
+						assert.Equal(t, "postgresql.replication.source-val", postgresqlReplicationSourceAttrVal.Str())
+					} else {
+						assert.False(t, validatedMetrics["postgresql.replica.lag"], "Found a duplicate in the metrics slice: postgresql.replica.lag")
+						validatedMetrics["postgresql.replica.lag"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						// 2 points: the merged one above, plus one with a different timestamp that must not have merged with it.
+						assert.Equal(t, 2, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, ts+1, mi.Gauge().DataPoints().At(1).Timestamp())
+						assert.Equal(t, "Time a standby is behind its primary. 0 when the WAL receiver has replayed everything it received, otherwise the time since the last replayed transaction. Only on a server in recovery.", mi.Description())
+						assert.Equal(t, "s", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeDouble, dp.ValueType())
+						switch aggMap["postgresql.replica.lag"] {
+						case "sum":
+							assert.InDelta(t, float64(4), dp.DoubleValue(), 0.01)
+						case "avg":
+							assert.InDelta(t, float64(2), dp.DoubleValue(), 0.01)
+						case "min":
+							assert.InDelta(t, float64(1), dp.DoubleValue(), 0.01)
+						case "max":
+							assert.InDelta(t, float64(3), dp.DoubleValue(), 0.01)
+						}
+						_, ok := dp.Attributes().Get("postgresql.replication.source")
+						assert.False(t, ok)
+					}
+				case "postgresql.replica.streaming":
+					if tt.name != "reaggregate_set" {
+						assert.False(t, validatedMetrics["postgresql.replica.streaming"], "Found a duplicate in the metrics slice: postgresql.replica.streaming")
+						validatedMetrics["postgresql.replica.streaming"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, "1 when the WAL receiver of a standby streams from its primary, else 0. Only on a server in recovery.", mi.Description())
+						assert.Equal(t, "1", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+						assert.Equal(t, int64(1), dp.IntValue())
+						postgresqlReplicationSourceAttrVal, ok := dp.Attributes().Get("postgresql.replication.source")
+						assert.True(t, ok)
+						assert.Equal(t, "postgresql.replication.source-val", postgresqlReplicationSourceAttrVal.Str())
+					} else {
+						assert.False(t, validatedMetrics["postgresql.replica.streaming"], "Found a duplicate in the metrics slice: postgresql.replica.streaming")
+						validatedMetrics["postgresql.replica.streaming"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						// 2 points: the merged one above, plus one with a different timestamp that must not have merged with it.
+						assert.Equal(t, 2, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, ts+1, mi.Gauge().DataPoints().At(1).Timestamp())
+						assert.Equal(t, "1 when the WAL receiver of a standby streams from its primary, else 0. Only on a server in recovery.", mi.Description())
+						assert.Equal(t, "1", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+						switch aggMap["postgresql.replica.streaming"] {
+						case "sum":
+							assert.Equal(t, int64(4), dp.IntValue())
+						case "avg":
+							assert.Equal(t, int64(2), dp.IntValue())
+						case "min":
+							assert.Equal(t, int64(1), dp.IntValue())
+						case "max":
+							assert.Equal(t, int64(3), dp.IntValue())
+						}
+						_, ok := dp.Attributes().Get("postgresql.replication.source")
+						assert.False(t, ok)
+					}
 				case "postgresql.replication.data_delay":
 					if tt.name != "reaggregate_set" {
 						assert.False(t, validatedMetrics["postgresql.replication.data_delay"], "Found a duplicate in the metrics slice: postgresql.replication.data_delay")
@@ -1393,6 +1528,58 @@ func TestMetricsBuilder(t *testing.T) {
 							assert.Equal(t, int64(3), dp.IntValue())
 						}
 						_, ok := dp.Attributes().Get("replication_client")
+						assert.False(t, ok)
+					}
+				case "postgresql.replication.slot.retained":
+					if tt.name != "reaggregate_set" {
+						assert.False(t, validatedMetrics["postgresql.replication.slot.retained"], "Found a duplicate in the metrics slice: postgresql.replication.slot.retained")
+						validatedMetrics["postgresql.replication.slot.retained"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, "WAL a replication slot keeps on disk, from its restart LSN to the current LSN (on a standby, the last received LSN).", mi.Description())
+						assert.Equal(t, "By", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+						assert.Equal(t, int64(1), dp.IntValue())
+						postgresqlReplicationSlotNameAttrVal, ok := dp.Attributes().Get("postgresql.replication.slot.name")
+						assert.True(t, ok)
+						assert.Equal(t, "postgresql.replication.slot.name-val", postgresqlReplicationSlotNameAttrVal.Str())
+						postgresqlReplicationSlotTypeAttrVal, ok := dp.Attributes().Get("postgresql.replication.slot.type")
+						assert.True(t, ok)
+						assert.Equal(t, "physical", postgresqlReplicationSlotTypeAttrVal.Str())
+						postgresqlReplicationSlotActiveAttrVal, ok := dp.Attributes().Get("postgresql.replication.slot.active")
+						assert.True(t, ok)
+						assert.True(t, postgresqlReplicationSlotActiveAttrVal.Bool())
+					} else {
+						assert.False(t, validatedMetrics["postgresql.replication.slot.retained"], "Found a duplicate in the metrics slice: postgresql.replication.slot.retained")
+						validatedMetrics["postgresql.replication.slot.retained"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						// 2 points: the merged one above, plus one with a different timestamp that must not have merged with it.
+						assert.Equal(t, 2, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, ts+1, mi.Gauge().DataPoints().At(1).Timestamp())
+						assert.Equal(t, "WAL a replication slot keeps on disk, from its restart LSN to the current LSN (on a standby, the last received LSN).", mi.Description())
+						assert.Equal(t, "By", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+						switch aggMap["postgresql.replication.slot.retained"] {
+						case "sum":
+							assert.Equal(t, int64(4), dp.IntValue())
+						case "avg":
+							assert.Equal(t, int64(2), dp.IntValue())
+						case "min":
+							assert.Equal(t, int64(1), dp.IntValue())
+						case "max":
+							assert.Equal(t, int64(3), dp.IntValue())
+						}
+						_, ok := dp.Attributes().Get("postgresql.replication.slot.name")
+						assert.False(t, ok)
+						_, ok = dp.Attributes().Get("postgresql.replication.slot.type")
+						assert.False(t, ok)
+						_, ok = dp.Attributes().Get("postgresql.replication.slot.active")
 						assert.False(t, ok)
 					}
 				case "postgresql.rollbacks":
@@ -1754,6 +1941,18 @@ func TestMetricsBuilder(t *testing.T) {
 					assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
 					assert.Equal(t, "Size of TOAST table.", mi.Description())
 					assert.Equal(t, "By", mi.Unit())
+					dp := mi.Gauge().DataPoints().At(0)
+					assert.Equal(t, start, dp.StartTimestamp())
+					assert.Equal(t, ts, dp.Timestamp())
+					assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+					assert.Equal(t, int64(1), dp.IntValue())
+				case "postgresql.transaction_id.age":
+					assert.False(t, validatedMetrics["postgresql.transaction_id.age"], "Found a duplicate in the metrics slice: postgresql.transaction_id.age")
+					validatedMetrics["postgresql.transaction_id.age"] = true
+					assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+					assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
+					assert.Equal(t, "Age of the oldest unfrozen transaction ID of the database (age(datfrozenxid)). Near 2 billion the server stops accepting writes.", mi.Description())
+					assert.Equal(t, "{transaction}", mi.Unit())
 					dp := mi.Gauge().DataPoints().At(0)
 					assert.Equal(t, start, dp.StartTimestamp())
 					assert.Equal(t, ts, dp.Timestamp())

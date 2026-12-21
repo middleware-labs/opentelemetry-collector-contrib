@@ -238,6 +238,10 @@ func (p *postgreSQLScraper) scrape(ctx context.Context) (retMetrics pmetric.Metr
 	if p.plan.activeConnections {
 		p.collectActiveConnections(ctx, now, listClient, &errs)
 	}
+	// Also one resource per database, so it too runs before the server-wide families.
+	if p.plan.transactionIDAge {
+		p.collectTransactionIDAges(ctx, now, listClient, &errs)
+	}
 
 	p.mb.RecordPostgresqlDatabaseCountDataPoint(now, int64(len(databases)))
 	if p.plan.bgWriter {
@@ -251,6 +255,12 @@ func (p *postgreSQLScraper) scrape(ctx context.Context) (retMetrics pmetric.Metr
 	}
 	if p.plan.maxConnections {
 		p.collectMaxConnections(ctx, now, listClient, &errs)
+	}
+	if p.plan.replicaState {
+		p.collectReplicaState(ctx, now, listClient, &errs)
+	}
+	if p.plan.replicationSlots {
+		p.collectReplicationSlots(ctx, now, listClient, &errs)
 	}
 	// These two read database-local catalogs (pg_locks joined to pg_class, and
 	// pg_stat_all_tables) but run only on the maintenance connection, so their
@@ -285,7 +295,31 @@ func (p *postgreSQLScraper) scrape(ctx context.Context) (retMetrics pmetric.Metr
 	}
 
 	rb := p.setupResourceBuilder(p.mb.NewResourceBuilder(), "", "", "", "")
-	return p.mb.Emit(metadata.WithResource(rb.Emit())), errs.combine()
+	emitted := p.mb.Emit(metadata.WithResource(rb.Emit()))
+	dropEmptyAttribute(emitted, "postgresql.replication.source")
+	return emitted, errs.combine()
+}
+
+// dropEmptyAttribute removes key from every gauge data point where it is the empty string, so a
+// fact that is unknown is left out instead of being sent as "".
+func dropEmptyAttribute(metrics pmetric.Metrics, key string) {
+	for i := 0; i < metrics.ResourceMetrics().Len(); i++ {
+		scopes := metrics.ResourceMetrics().At(i).ScopeMetrics()
+		for j := 0; j < scopes.Len(); j++ {
+			for k := 0; k < scopes.At(j).Metrics().Len(); k++ {
+				metric := scopes.At(j).Metrics().At(k)
+				if metric.Type() != pmetric.MetricTypeGauge {
+					continue
+				}
+				for d := 0; d < metric.Gauge().DataPoints().Len(); d++ {
+					attrs := metric.Gauge().DataPoints().At(d).Attributes()
+					if value, ok := attrs.Get(key); ok && value.Str() == "" {
+						attrs.Remove(key)
+					}
+				}
+			}
+		}
+	}
 }
 
 // collectDatabaseMetrics collects the per-database metrics for a single
@@ -429,6 +463,8 @@ func (p *postgreSQLScraper) collectQuerySamples(ctx context.Context, dbClient cl
 	// skipped. Including the sorted blocking-pid set in the key means a query
 	// re-emits whenever its blocking-pid set changes (becomes blocked, blocking
 	// changes, or unblocks), even though pid+query_start are unchanged.
+	// A session that is blocked or idle in a transaction is never skipped: sent
+	// once, a wait that goes on for an hour would be visible only at its start.
 	currentSeen := make(map[string]struct{}, len(attributes))
 
 	for _, atts := range attributes {
@@ -439,7 +475,8 @@ func (p *postgreSQLScraper) collectQuerySamples(ctx context.Context, dbClient cl
 
 		key := fmt.Sprintf("%d:%s:%s", pid, queryStart, blockingPidsToKey(blockingPids))
 		currentSeen[key] = struct{}{}
-		if _, alreadySeen := p.seenQuerySamples[key]; alreadySeen {
+		holdsUp := len(blockingPids) > 0 || strings.HasPrefix(state, stateIdleInTransaction)
+		if _, alreadySeen := p.seenQuerySamples[key]; alreadySeen && !holdsUp {
 			continue
 		}
 
@@ -1157,6 +1194,79 @@ func (p *postgreSQLScraper) collectMaxConnections(
 		return
 	}
 	p.mb.RecordPostgresqlConnectionMaxDataPoint(now, mc)
+}
+
+func (p *postgreSQLScraper) collectReplicaState(
+	ctx context.Context,
+	now pcommon.Timestamp,
+	client client,
+	errs *errsMux,
+) {
+	state, err := client.getReplicaState(ctx)
+	if err != nil {
+		errs.addPartial(err)
+		return
+	}
+	if state == nil {
+		return
+	}
+	streaming := int64(0)
+	if state.streaming {
+		streaming = 1
+	}
+	p.mb.RecordPostgresqlReplicaStreamingDataPoint(now, streaming, state.source)
+	if state.hasLag {
+		p.mb.RecordPostgresqlReplicaLagDataPoint(now, state.lagSeconds, state.source)
+	}
+	p.mb.RecordPostgresqlReplicaDelayPlannedDataPoint(now, state.plannedDelayS)
+}
+
+func (p *postgreSQLScraper) collectReplicationSlots(
+	ctx context.Context,
+	now pcommon.Timestamp,
+	client client,
+	errs *errsMux,
+) {
+	slots, err := client.getReplicationSlots(ctx)
+	if err != nil {
+		errs.addPartial(err)
+		return
+	}
+	for _, slot := range slots {
+		slotType, ok := metadata.MapAttributePostgresqlReplicationSlotType[slot.slotType]
+		if !ok {
+			continue
+		}
+		p.mb.RecordPostgresqlReplicationSlotRetainedDataPoint(now, slot.retainedBytes, slot.name, slotType, slot.active)
+	}
+}
+
+// collectTransactionIDAges emits one resource per database. Templates are kept
+// whatever the selection says; a user database follows the selection.
+func (p *postgreSQLScraper) collectTransactionIDAges(
+	ctx context.Context,
+	now pcommon.Timestamp,
+	client client,
+	errs *errsMux,
+) {
+	ages, err := client.getTransactionIDAges(ctx)
+	if err != nil {
+		errs.addPartial(err)
+		return
+	}
+	names := make([]string, 0, len(ages))
+	for name := range ages {
+		names = append(names, string(name))
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if !strings.HasPrefix(name, "template") && !p.selection.includes(name) {
+			continue
+		}
+		p.mb.RecordPostgresqlTransactionIDAgeDataPoint(now, ages[databaseName(name)])
+		rb := p.setupResourceBuilder(p.mb.NewResourceBuilder(), name, "", "", "")
+		p.mb.EmitForResource(metadata.WithResource(rb.Emit()))
+	}
 }
 
 func (p *postgreSQLScraper) collectReplicationStats(

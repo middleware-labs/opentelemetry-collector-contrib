@@ -934,6 +934,18 @@ func (*mockClient) getTopQuery(context.Context, int64, databaseSelection, *zap.L
 	panic("unimplemented")
 }
 
+// The replication facts need a server in recovery; the shared mock is a plain
+// primary, so these are covered by TestReplicationFacts.
+func (*mockClient) getReplicaState(context.Context) (*replicaState, error) { return nil, nil }
+
+func (*mockClient) getReplicationSlots(context.Context) ([]replicationSlot, error) {
+	return nil, nil
+}
+
+func (*mockClient) getTransactionIDAges(context.Context) (map[databaseName]int64, error) {
+	return nil, nil
+}
+
 func (*mockClient) getWALStats(context.Context) (int64, int64, error) {
 	return 10, 1024, nil
 }
@@ -1546,7 +1558,8 @@ func TestBlockingPidsToKey(t *testing.T) {
 
 // TestQuerySampleDedupKeyIncludesBlockingPids exercises the hybrid dedup behaviour:
 // a row with the same (pid, query_start) but a different blocking_pids set must
-// re-emit, while an identical re-sighting must be skipped.
+// re-emit, while an identical re-sighting must be skipped unless the session is
+// blocked or idle in a transaction.
 func TestQuerySampleDedupKeyIncludesBlockingPids(t *testing.T) {
 	cfg := createDefaultConfig().(*Config)
 	cfg.Databases = []string{}
@@ -1605,10 +1618,18 @@ func TestQuerySampleDedupKeyIncludesBlockingPids(t *testing.T) {
 	require.Equal(t, 1, scrape([]map[string]any{withBlocking([]any{})}))
 	// 2. blocking=[100] -> emit (key changed)
 	require.Equal(t, 1, scrape([]map[string]any{withBlocking([]any{int64(100)})}))
-	// 3. blocking=[100] again -> skip
-	require.Equal(t, 0, scrape([]map[string]any{withBlocking([]any{int64(100)})}))
+	// 3. blocking=[100] again -> emit (it still waits)
+	require.Equal(t, 1, scrape([]map[string]any{withBlocking([]any{int64(100)})}))
 	// 4. blocking=[] again -> emit (key changed back)
 	require.Equal(t, 1, scrape([]map[string]any{withBlocking([]any{})}))
+	// 5. blocking=[] again -> skip
+	require.Equal(t, 0, scrape([]map[string]any{withBlocking([]any{})}))
+
+	// A transaction that stays open without a running statement is reported at every scrape.
+	idleInTransaction := baseRow()
+	idleInTransaction[dbAttributePrefix+querySampleColumnState] = "idle in transaction"
+	require.Equal(t, 1, scrape([]map[string]any{idleInTransaction}))
+	require.Equal(t, 1, scrape([]map[string]any{idleInTransaction}))
 }
 
 // fakeQuerySamplesClient implements just enough of the client interface for the

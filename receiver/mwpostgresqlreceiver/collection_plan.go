@@ -78,6 +78,12 @@ type collectionPlan struct {
 	activeConnections bool
 	walAge            bool
 	replication       bool
+
+	// replicaState, replicationSlots and transactionIDAge each read one catalog
+	// query on the maintenance connection.
+	replicaState     bool
+	replicationSlots bool
+	transactionIDAge bool
 }
 
 // newCollectionPlan maps each query family to every metric that consumes its
@@ -159,6 +165,12 @@ func newCollectionPlan(m metadata.MetricsConfig) collectionPlan {
 		replication: m.PostgresqlReplicationDataDelay.Enabled ||
 			m.PostgresqlWalDelay.Enabled ||
 			m.PostgresqlWalLag.Enabled,
+
+		replicaState: m.PostgresqlReplicaLag.Enabled ||
+			m.PostgresqlReplicaStreaming.Enabled ||
+			m.PostgresqlReplicaDelayPlanned.Enabled,
+		replicationSlots: m.PostgresqlReplicationSlotRetained.Enabled,
+		transactionIDAge: m.PostgresqlTransactionIDAge.Enabled,
 	}
 
 	// postgresql.table.count is the row count of the table query, so it keeps

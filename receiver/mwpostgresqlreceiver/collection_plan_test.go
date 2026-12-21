@@ -194,6 +194,21 @@ func (c *countingClient) getReplicationStats(context.Context) ([]replicationStat
 	return []replicationStats{{clientAddr: "10.0.0.1", pendingBytes: 1, writeLagInt: 2, replayLagInt: 3, flushLagInt: 4}}, nil
 }
 
+func (c *countingClient) getReplicaState(context.Context) (*replicaState, error) {
+	c.record("getReplicaState")
+	return nil, nil
+}
+
+func (c *countingClient) getReplicationSlots(context.Context) ([]replicationSlot, error) {
+	c.record("getReplicationSlots")
+	return nil, nil
+}
+
+func (c *countingClient) getTransactionIDAges(context.Context) (map[databaseName]int64, error) {
+	c.record("getTransactionIDAges")
+	return nil, nil
+}
+
 func (c *countingClient) getWALStats(context.Context) (int64, int64, error) {
 	c.record("getWALStats")
 	return 10, 1024, nil
@@ -322,6 +337,11 @@ func enableAll(m *metadata.MetricsConfig) {
 	m.PostgresqlWalCount.Enabled = true
 	m.PostgresqlWalDelay.Enabled = true
 	m.PostgresqlWalLag.Enabled = true
+	m.PostgresqlReplicaLag.Enabled = true
+	m.PostgresqlReplicaStreaming.Enabled = true
+	m.PostgresqlReplicaDelayPlanned.Enabled = true
+	m.PostgresqlReplicationSlotRetained.Enabled = true
+	m.PostgresqlTransactionIDAge.Enabled = true
 	m.PostgresqlWalSize.Enabled = true
 }
 
@@ -373,9 +393,12 @@ func TestCollectionPlanAllEnabledIssuesEveryQuery(t *testing.T) {
 		"getMaxConnections",
 		"getQueryStats",
 		"getQueryStatsMax",
+		"getReplicaState",
+		"getReplicationSlots",
 		"getReplicationStats",
 		"getRowStats",
 		"getTableBloatStats",
+		"getTransactionIDAges",
 		"getTransactionsStats",
 		"getWALStats",
 		"listDatabases",

@@ -198,6 +198,32 @@ var MapAttributeOperation = map[string]AttributeOperation{
 	"hot_upd": AttributeOperationHotUpd,
 }
 
+// AttributePostgresqlReplicationSlotType specifies the value postgresql.replication.slot.type attribute.
+type AttributePostgresqlReplicationSlotType int
+
+const (
+	_ AttributePostgresqlReplicationSlotType = iota
+	AttributePostgresqlReplicationSlotTypePhysical
+	AttributePostgresqlReplicationSlotTypeLogical
+)
+
+// String returns the string representation of the AttributePostgresqlReplicationSlotType.
+func (av AttributePostgresqlReplicationSlotType) String() string {
+	switch av {
+	case AttributePostgresqlReplicationSlotTypePhysical:
+		return "physical"
+	case AttributePostgresqlReplicationSlotTypeLogical:
+		return "logical"
+	}
+	return ""
+}
+
+// MapAttributePostgresqlReplicationSlotType is a helper map of string to AttributePostgresqlReplicationSlotType attribute value.
+var MapAttributePostgresqlReplicationSlotType = map[string]AttributePostgresqlReplicationSlotType{
+	"physical": AttributePostgresqlReplicationSlotTypePhysical,
+	"logical":  AttributePostgresqlReplicationSlotTypeLogical,
+}
+
 // AttributeSource specifies the value source attribute.
 type AttributeSource int
 
@@ -417,9 +443,24 @@ var MetricsInfo = metricsInfo{
 		Name:       "postgresql.query.total_exec_time",
 		Attributes: []string{"query_text", "query_id"},
 	},
+	PostgresqlReplicaDelayPlanned: metricInfo{
+		Name: "postgresql.replica.delay.planned",
+	},
+	PostgresqlReplicaLag: metricInfo{
+		Name:       "postgresql.replica.lag",
+		Attributes: []string{"postgresql.replication.source"},
+	},
+	PostgresqlReplicaStreaming: metricInfo{
+		Name:       "postgresql.replica.streaming",
+		Attributes: []string{"postgresql.replication.source"},
+	},
 	PostgresqlReplicationDataDelay: metricInfo{
 		Name:       "postgresql.replication.data_delay",
 		Attributes: []string{"replication_client"},
+	},
+	PostgresqlReplicationSlotRetained: metricInfo{
+		Name:       "postgresql.replication.slot.retained",
+		Attributes: []string{"postgresql.replication.slot.name", "postgresql.replication.slot.type", "postgresql.replication.slot.active"},
 	},
 	PostgresqlRollbacks: metricInfo{
 		Name: "postgresql.rollbacks",
@@ -473,6 +514,9 @@ var MetricsInfo = metricsInfo{
 	},
 	PostgresqlToastSize: metricInfo{
 		Name: "postgresql.toast.size",
+	},
+	PostgresqlTransactionIDAge: metricInfo{
+		Name: "postgresql.transaction_id.age",
 	},
 	PostgresqlTransactionsDurationMax: metricInfo{
 		Name: "postgresql.transactions.duration.max",
@@ -548,7 +592,11 @@ type metricsInfo struct {
 	PostgresqlQueryCount               metricInfo
 	PostgresqlQueryDeallocations       metricInfo
 	PostgresqlQueryTotalExecTime       metricInfo
+	PostgresqlReplicaDelayPlanned      metricInfo
+	PostgresqlReplicaLag               metricInfo
+	PostgresqlReplicaStreaming         metricInfo
 	PostgresqlReplicationDataDelay     metricInfo
+	PostgresqlReplicationSlotRetained  metricInfo
 	PostgresqlRollbacks                metricInfo
 	PostgresqlRows                     metricInfo
 	PostgresqlRowsDeleted              metricInfo
@@ -565,6 +613,7 @@ type metricsInfo struct {
 	PostgresqlToastBlocksHit           metricInfo
 	PostgresqlToastIndexBlocksRead     metricInfo
 	PostgresqlToastSize                metricInfo
+	PostgresqlTransactionIDAge         metricInfo
 	PostgresqlTransactionsDurationMax  metricInfo
 	PostgresqlTransactionsDurationSum  metricInfo
 	PostgresqlTupDeleted               metricInfo
@@ -2837,6 +2886,238 @@ func newMetricPostgresqlQueryTotalExecTime(cfg PostgresqlQueryTotalExecTimeMetri
 	return m
 }
 
+type metricPostgresqlReplicaDelayPlanned struct {
+	data     pmetric.Metric                            // data buffer for generated metric.
+	config   PostgresqlReplicaDelayPlannedMetricConfig // metric config provided by user.
+	capacity int                                       // max observed number of data points added to the metric.
+}
+
+// init fills postgresql.replica.delay.planned metric with initial data.
+func (m *metricPostgresqlReplicaDelayPlanned) init() {
+	m.data.SetName("postgresql.replica.delay.planned")
+	m.data.SetDescription("Delay the standby applies on purpose (recovery_min_apply_delay). Only on a server in recovery.")
+	m.data.SetUnit("s")
+	m.data.SetEmptyGauge()
+}
+
+func (m *metricPostgresqlReplicaDelayPlanned) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val float64) {
+	if !m.config.Enabled {
+		return
+	}
+	dp := m.data.Gauge().DataPoints().AppendEmpty()
+	dp.SetStartTimestamp(start)
+	dp.SetTimestamp(ts)
+	dp.SetDoubleValue(val)
+}
+
+// updateCapacity saves max length of data point slices that will be used for the slice capacity.
+func (m *metricPostgresqlReplicaDelayPlanned) updateCapacity() {
+	if m.data.Gauge().DataPoints().Len() > m.capacity {
+		m.capacity = m.data.Gauge().DataPoints().Len()
+	}
+}
+
+// emit appends recorded metric data to a metrics slice and prepares it for recording another set of data points.
+func (m *metricPostgresqlReplicaDelayPlanned) emit(metrics pmetric.MetricSlice) {
+	if m.config.Enabled && m.data.Gauge().DataPoints().Len() > 0 {
+		m.updateCapacity()
+		m.data.MoveTo(metrics.AppendEmpty())
+		m.init()
+	}
+}
+
+func newMetricPostgresqlReplicaDelayPlanned(cfg PostgresqlReplicaDelayPlannedMetricConfig) metricPostgresqlReplicaDelayPlanned {
+	m := metricPostgresqlReplicaDelayPlanned{config: cfg}
+
+	if cfg.Enabled {
+		m.data = pmetric.NewMetric()
+		m.init()
+	}
+	return m
+}
+
+type metricPostgresqlReplicaLag struct {
+	data          pmetric.Metric                   // data buffer for generated metric.
+	config        PostgresqlReplicaLagMetricConfig // metric config provided by user.
+	capacity      int                              // max observed number of data points added to the metric.
+	aggDataPoints []float64                        // slice containing number of aggregated datapoints at each index
+	dpIndex       map[uint64]int                   // maps a data point's hash to its index, for O(1) dedup lookup.
+}
+
+// init fills postgresql.replica.lag metric with initial data.
+func (m *metricPostgresqlReplicaLag) init() {
+	m.data.SetName("postgresql.replica.lag")
+	m.data.SetDescription("Time a standby is behind its primary. 0 when the WAL receiver has replayed everything it received, otherwise the time since the last replayed transaction. Only on a server in recovery.")
+	m.data.SetUnit("s")
+	m.data.SetEmptyGauge()
+	m.data.Gauge().DataPoints().EnsureCapacity(m.capacity)
+	m.aggDataPoints = m.aggDataPoints[:0]
+	m.dpIndex = make(map[uint64]int, m.capacity)
+}
+
+func (m *metricPostgresqlReplicaLag) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val float64, postgresqlReplicationSourceAttributeValue string) {
+	if !m.config.Enabled {
+		return
+	}
+
+	dp := pmetric.NewNumberDataPoint()
+	dp.SetStartTimestamp(start)
+	dp.SetTimestamp(ts)
+	if slices.Contains(m.config.EnabledAttributes, PostgresqlReplicaLagMetricAttributeKeyPostgresqlReplicationSource) {
+		dp.Attributes().PutStr("postgresql.replication.source", postgresqlReplicationSourceAttributeValue)
+	}
+
+	var s string
+	key := dataPointKey(dp)
+	dps := m.data.Gauge().DataPoints()
+	if i, ok := m.dpIndex[key]; ok {
+		dpi := dps.At(i)
+		switch s = m.config.AggregationStrategy; s {
+		case AggregationStrategySum, AggregationStrategyAvg:
+			dpi.SetDoubleValue(dpi.DoubleValue() + val)
+			m.aggDataPoints[i] += 1
+			return
+		case AggregationStrategyMin:
+			if dpi.DoubleValue() > val {
+				dpi.SetDoubleValue(val)
+			}
+			return
+		case AggregationStrategyMax:
+			if dpi.DoubleValue() < val {
+				dpi.SetDoubleValue(val)
+			}
+			return
+		}
+	}
+
+	dp.SetDoubleValue(val)
+	m.aggDataPoints = append(m.aggDataPoints, 1)
+	m.dpIndex[key] = dps.Len()
+	dp.MoveTo(dps.AppendEmpty())
+}
+
+// updateCapacity saves max length of data point slices that will be used for the slice capacity.
+func (m *metricPostgresqlReplicaLag) updateCapacity() {
+	if m.data.Gauge().DataPoints().Len() > m.capacity {
+		m.capacity = m.data.Gauge().DataPoints().Len()
+	}
+}
+
+// emit appends recorded metric data to a metrics slice and prepares it for recording another set of data points.
+func (m *metricPostgresqlReplicaLag) emit(metrics pmetric.MetricSlice) {
+	if m.config.Enabled && m.data.Gauge().DataPoints().Len() > 0 {
+		if m.config.AggregationStrategy == AggregationStrategyAvg {
+			for i, aggCount := range m.aggDataPoints {
+				m.data.Gauge().DataPoints().At(i).SetDoubleValue(m.data.Gauge().DataPoints().At(i).DoubleValue() / aggCount)
+			}
+		}
+		m.updateCapacity()
+		m.data.MoveTo(metrics.AppendEmpty())
+		m.init()
+	}
+}
+
+func newMetricPostgresqlReplicaLag(cfg PostgresqlReplicaLagMetricConfig) metricPostgresqlReplicaLag {
+	m := metricPostgresqlReplicaLag{config: cfg}
+
+	if cfg.Enabled {
+		m.data = pmetric.NewMetric()
+		m.init()
+	}
+	return m
+}
+
+type metricPostgresqlReplicaStreaming struct {
+	data          pmetric.Metric                         // data buffer for generated metric.
+	config        PostgresqlReplicaStreamingMetricConfig // metric config provided by user.
+	capacity      int                                    // max observed number of data points added to the metric.
+	aggDataPoints []int64                                // slice containing number of aggregated datapoints at each index
+	dpIndex       map[uint64]int                         // maps a data point's hash to its index, for O(1) dedup lookup.
+}
+
+// init fills postgresql.replica.streaming metric with initial data.
+func (m *metricPostgresqlReplicaStreaming) init() {
+	m.data.SetName("postgresql.replica.streaming")
+	m.data.SetDescription("1 when the WAL receiver of a standby streams from its primary, else 0. Only on a server in recovery.")
+	m.data.SetUnit("1")
+	m.data.SetEmptyGauge()
+	m.data.Gauge().DataPoints().EnsureCapacity(m.capacity)
+	m.aggDataPoints = m.aggDataPoints[:0]
+	m.dpIndex = make(map[uint64]int, m.capacity)
+}
+
+func (m *metricPostgresqlReplicaStreaming) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val int64, postgresqlReplicationSourceAttributeValue string) {
+	if !m.config.Enabled {
+		return
+	}
+
+	dp := pmetric.NewNumberDataPoint()
+	dp.SetStartTimestamp(start)
+	dp.SetTimestamp(ts)
+	if slices.Contains(m.config.EnabledAttributes, PostgresqlReplicaStreamingMetricAttributeKeyPostgresqlReplicationSource) {
+		dp.Attributes().PutStr("postgresql.replication.source", postgresqlReplicationSourceAttributeValue)
+	}
+
+	var s string
+	key := dataPointKey(dp)
+	dps := m.data.Gauge().DataPoints()
+	if i, ok := m.dpIndex[key]; ok {
+		dpi := dps.At(i)
+		switch s = m.config.AggregationStrategy; s {
+		case AggregationStrategySum, AggregationStrategyAvg:
+			dpi.SetIntValue(dpi.IntValue() + val)
+			m.aggDataPoints[i] += 1
+			return
+		case AggregationStrategyMin:
+			if dpi.IntValue() > val {
+				dpi.SetIntValue(val)
+			}
+			return
+		case AggregationStrategyMax:
+			if dpi.IntValue() < val {
+				dpi.SetIntValue(val)
+			}
+			return
+		}
+	}
+
+	dp.SetIntValue(val)
+	m.aggDataPoints = append(m.aggDataPoints, 1)
+	m.dpIndex[key] = dps.Len()
+	dp.MoveTo(dps.AppendEmpty())
+}
+
+// updateCapacity saves max length of data point slices that will be used for the slice capacity.
+func (m *metricPostgresqlReplicaStreaming) updateCapacity() {
+	if m.data.Gauge().DataPoints().Len() > m.capacity {
+		m.capacity = m.data.Gauge().DataPoints().Len()
+	}
+}
+
+// emit appends recorded metric data to a metrics slice and prepares it for recording another set of data points.
+func (m *metricPostgresqlReplicaStreaming) emit(metrics pmetric.MetricSlice) {
+	if m.config.Enabled && m.data.Gauge().DataPoints().Len() > 0 {
+		if m.config.AggregationStrategy == AggregationStrategyAvg {
+			for i, aggCount := range m.aggDataPoints {
+				m.data.Gauge().DataPoints().At(i).SetIntValue(m.data.Gauge().DataPoints().At(i).IntValue() / aggCount)
+			}
+		}
+		m.updateCapacity()
+		m.data.MoveTo(metrics.AppendEmpty())
+		m.init()
+	}
+}
+
+func newMetricPostgresqlReplicaStreaming(cfg PostgresqlReplicaStreamingMetricConfig) metricPostgresqlReplicaStreaming {
+	m := metricPostgresqlReplicaStreaming{config: cfg}
+
+	if cfg.Enabled {
+		m.data = pmetric.NewMetric()
+		m.init()
+	}
+	return m
+}
+
 type metricPostgresqlReplicationDataDelay struct {
 	data          pmetric.Metric                             // data buffer for generated metric.
 	config        PostgresqlReplicationDataDelayMetricConfig // metric config provided by user.
@@ -2920,6 +3201,103 @@ func (m *metricPostgresqlReplicationDataDelay) emit(metrics pmetric.MetricSlice)
 
 func newMetricPostgresqlReplicationDataDelay(cfg PostgresqlReplicationDataDelayMetricConfig) metricPostgresqlReplicationDataDelay {
 	m := metricPostgresqlReplicationDataDelay{config: cfg}
+
+	if cfg.Enabled {
+		m.data = pmetric.NewMetric()
+		m.init()
+	}
+	return m
+}
+
+type metricPostgresqlReplicationSlotRetained struct {
+	data          pmetric.Metric                                // data buffer for generated metric.
+	config        PostgresqlReplicationSlotRetainedMetricConfig // metric config provided by user.
+	capacity      int                                           // max observed number of data points added to the metric.
+	aggDataPoints []int64                                       // slice containing number of aggregated datapoints at each index
+	dpIndex       map[uint64]int                                // maps a data point's hash to its index, for O(1) dedup lookup.
+}
+
+// init fills postgresql.replication.slot.retained metric with initial data.
+func (m *metricPostgresqlReplicationSlotRetained) init() {
+	m.data.SetName("postgresql.replication.slot.retained")
+	m.data.SetDescription("WAL a replication slot keeps on disk, from its restart LSN to the current LSN (on a standby, the last received LSN).")
+	m.data.SetUnit("By")
+	m.data.SetEmptyGauge()
+	m.data.Gauge().DataPoints().EnsureCapacity(m.capacity)
+	m.aggDataPoints = m.aggDataPoints[:0]
+	m.dpIndex = make(map[uint64]int, m.capacity)
+}
+
+func (m *metricPostgresqlReplicationSlotRetained) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val int64, postgresqlReplicationSlotNameAttributeValue string, postgresqlReplicationSlotTypeAttributeValue string, postgresqlReplicationSlotActiveAttributeValue bool) {
+	if !m.config.Enabled {
+		return
+	}
+
+	dp := pmetric.NewNumberDataPoint()
+	dp.SetStartTimestamp(start)
+	dp.SetTimestamp(ts)
+	if slices.Contains(m.config.EnabledAttributes, PostgresqlReplicationSlotRetainedMetricAttributeKeyPostgresqlReplicationSlotName) {
+		dp.Attributes().PutStr("postgresql.replication.slot.name", postgresqlReplicationSlotNameAttributeValue)
+	}
+	if slices.Contains(m.config.EnabledAttributes, PostgresqlReplicationSlotRetainedMetricAttributeKeyPostgresqlReplicationSlotType) {
+		dp.Attributes().PutStr("postgresql.replication.slot.type", postgresqlReplicationSlotTypeAttributeValue)
+	}
+	if slices.Contains(m.config.EnabledAttributes, PostgresqlReplicationSlotRetainedMetricAttributeKeyPostgresqlReplicationSlotActive) {
+		dp.Attributes().PutBool("postgresql.replication.slot.active", postgresqlReplicationSlotActiveAttributeValue)
+	}
+
+	var s string
+	key := dataPointKey(dp)
+	dps := m.data.Gauge().DataPoints()
+	if i, ok := m.dpIndex[key]; ok {
+		dpi := dps.At(i)
+		switch s = m.config.AggregationStrategy; s {
+		case AggregationStrategySum, AggregationStrategyAvg:
+			dpi.SetIntValue(dpi.IntValue() + val)
+			m.aggDataPoints[i] += 1
+			return
+		case AggregationStrategyMin:
+			if dpi.IntValue() > val {
+				dpi.SetIntValue(val)
+			}
+			return
+		case AggregationStrategyMax:
+			if dpi.IntValue() < val {
+				dpi.SetIntValue(val)
+			}
+			return
+		}
+	}
+
+	dp.SetIntValue(val)
+	m.aggDataPoints = append(m.aggDataPoints, 1)
+	m.dpIndex[key] = dps.Len()
+	dp.MoveTo(dps.AppendEmpty())
+}
+
+// updateCapacity saves max length of data point slices that will be used for the slice capacity.
+func (m *metricPostgresqlReplicationSlotRetained) updateCapacity() {
+	if m.data.Gauge().DataPoints().Len() > m.capacity {
+		m.capacity = m.data.Gauge().DataPoints().Len()
+	}
+}
+
+// emit appends recorded metric data to a metrics slice and prepares it for recording another set of data points.
+func (m *metricPostgresqlReplicationSlotRetained) emit(metrics pmetric.MetricSlice) {
+	if m.config.Enabled && m.data.Gauge().DataPoints().Len() > 0 {
+		if m.config.AggregationStrategy == AggregationStrategyAvg {
+			for i, aggCount := range m.aggDataPoints {
+				m.data.Gauge().DataPoints().At(i).SetIntValue(m.data.Gauge().DataPoints().At(i).IntValue() / aggCount)
+			}
+		}
+		m.updateCapacity()
+		m.data.MoveTo(metrics.AppendEmpty())
+		m.init()
+	}
+}
+
+func newMetricPostgresqlReplicationSlotRetained(cfg PostgresqlReplicationSlotRetainedMetricConfig) metricPostgresqlReplicationSlotRetained {
+	m := metricPostgresqlReplicationSlotRetained{config: cfg}
 
 	if cfg.Enabled {
 		m.data = pmetric.NewMetric()
@@ -3953,6 +4331,56 @@ func newMetricPostgresqlToastSize(cfg PostgresqlToastSizeMetricConfig) metricPos
 	return m
 }
 
+type metricPostgresqlTransactionIDAge struct {
+	data     pmetric.Metric                         // data buffer for generated metric.
+	config   PostgresqlTransactionIDAgeMetricConfig // metric config provided by user.
+	capacity int                                    // max observed number of data points added to the metric.
+}
+
+// init fills postgresql.transaction_id.age metric with initial data.
+func (m *metricPostgresqlTransactionIDAge) init() {
+	m.data.SetName("postgresql.transaction_id.age")
+	m.data.SetDescription("Age of the oldest unfrozen transaction ID of the database (age(datfrozenxid)). Near 2 billion the server stops accepting writes.")
+	m.data.SetUnit("{transaction}")
+	m.data.SetEmptyGauge()
+}
+
+func (m *metricPostgresqlTransactionIDAge) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val int64) {
+	if !m.config.Enabled {
+		return
+	}
+	dp := m.data.Gauge().DataPoints().AppendEmpty()
+	dp.SetStartTimestamp(start)
+	dp.SetTimestamp(ts)
+	dp.SetIntValue(val)
+}
+
+// updateCapacity saves max length of data point slices that will be used for the slice capacity.
+func (m *metricPostgresqlTransactionIDAge) updateCapacity() {
+	if m.data.Gauge().DataPoints().Len() > m.capacity {
+		m.capacity = m.data.Gauge().DataPoints().Len()
+	}
+}
+
+// emit appends recorded metric data to a metrics slice and prepares it for recording another set of data points.
+func (m *metricPostgresqlTransactionIDAge) emit(metrics pmetric.MetricSlice) {
+	if m.config.Enabled && m.data.Gauge().DataPoints().Len() > 0 {
+		m.updateCapacity()
+		m.data.MoveTo(metrics.AppendEmpty())
+		m.init()
+	}
+}
+
+func newMetricPostgresqlTransactionIDAge(cfg PostgresqlTransactionIDAgeMetricConfig) metricPostgresqlTransactionIDAge {
+	m := metricPostgresqlTransactionIDAge{config: cfg}
+
+	if cfg.Enabled {
+		m.data = pmetric.NewMetric()
+		m.init()
+	}
+	return m
+}
+
 type metricPostgresqlTransactionsDurationMax struct {
 	data     pmetric.Metric                                // data buffer for generated metric.
 	config   PostgresqlTransactionsDurationMaxMetricConfig // metric config provided by user.
@@ -4694,7 +5122,11 @@ type MetricsBuilder struct {
 	metricPostgresqlQueryCount               metricPostgresqlQueryCount
 	metricPostgresqlQueryDeallocations       metricPostgresqlQueryDeallocations
 	metricPostgresqlQueryTotalExecTime       metricPostgresqlQueryTotalExecTime
+	metricPostgresqlReplicaDelayPlanned      metricPostgresqlReplicaDelayPlanned
+	metricPostgresqlReplicaLag               metricPostgresqlReplicaLag
+	metricPostgresqlReplicaStreaming         metricPostgresqlReplicaStreaming
 	metricPostgresqlReplicationDataDelay     metricPostgresqlReplicationDataDelay
+	metricPostgresqlReplicationSlotRetained  metricPostgresqlReplicationSlotRetained
 	metricPostgresqlRollbacks                metricPostgresqlRollbacks
 	metricPostgresqlRows                     metricPostgresqlRows
 	metricPostgresqlRowsDeleted              metricPostgresqlRowsDeleted
@@ -4711,6 +5143,7 @@ type MetricsBuilder struct {
 	metricPostgresqlToastBlocksHit           metricPostgresqlToastBlocksHit
 	metricPostgresqlToastIndexBlocksRead     metricPostgresqlToastIndexBlocksRead
 	metricPostgresqlToastSize                metricPostgresqlToastSize
+	metricPostgresqlTransactionIDAge         metricPostgresqlTransactionIDAge
 	metricPostgresqlTransactionsDurationMax  metricPostgresqlTransactionsDurationMax
 	metricPostgresqlTransactionsDurationSum  metricPostgresqlTransactionsDurationSum
 	metricPostgresqlTupDeleted               metricPostgresqlTupDeleted
@@ -4781,7 +5214,11 @@ func NewMetricsBuilder(mbc MetricsBuilderConfig, settings receiver.Settings, opt
 		metricPostgresqlQueryCount:               newMetricPostgresqlQueryCount(mbc.Metrics.PostgresqlQueryCount),
 		metricPostgresqlQueryDeallocations:       newMetricPostgresqlQueryDeallocations(mbc.Metrics.PostgresqlQueryDeallocations),
 		metricPostgresqlQueryTotalExecTime:       newMetricPostgresqlQueryTotalExecTime(mbc.Metrics.PostgresqlQueryTotalExecTime),
+		metricPostgresqlReplicaDelayPlanned:      newMetricPostgresqlReplicaDelayPlanned(mbc.Metrics.PostgresqlReplicaDelayPlanned),
+		metricPostgresqlReplicaLag:               newMetricPostgresqlReplicaLag(mbc.Metrics.PostgresqlReplicaLag),
+		metricPostgresqlReplicaStreaming:         newMetricPostgresqlReplicaStreaming(mbc.Metrics.PostgresqlReplicaStreaming),
 		metricPostgresqlReplicationDataDelay:     newMetricPostgresqlReplicationDataDelay(mbc.Metrics.PostgresqlReplicationDataDelay),
+		metricPostgresqlReplicationSlotRetained:  newMetricPostgresqlReplicationSlotRetained(mbc.Metrics.PostgresqlReplicationSlotRetained),
 		metricPostgresqlRollbacks:                newMetricPostgresqlRollbacks(mbc.Metrics.PostgresqlRollbacks),
 		metricPostgresqlRows:                     newMetricPostgresqlRows(mbc.Metrics.PostgresqlRows),
 		metricPostgresqlRowsDeleted:              newMetricPostgresqlRowsDeleted(mbc.Metrics.PostgresqlRowsDeleted),
@@ -4798,6 +5235,7 @@ func NewMetricsBuilder(mbc MetricsBuilderConfig, settings receiver.Settings, opt
 		metricPostgresqlToastBlocksHit:           newMetricPostgresqlToastBlocksHit(mbc.Metrics.PostgresqlToastBlocksHit),
 		metricPostgresqlToastIndexBlocksRead:     newMetricPostgresqlToastIndexBlocksRead(mbc.Metrics.PostgresqlToastIndexBlocksRead),
 		metricPostgresqlToastSize:                newMetricPostgresqlToastSize(mbc.Metrics.PostgresqlToastSize),
+		metricPostgresqlTransactionIDAge:         newMetricPostgresqlTransactionIDAge(mbc.Metrics.PostgresqlTransactionIDAge),
 		metricPostgresqlTransactionsDurationMax:  newMetricPostgresqlTransactionsDurationMax(mbc.Metrics.PostgresqlTransactionsDurationMax),
 		metricPostgresqlTransactionsDurationSum:  newMetricPostgresqlTransactionsDurationSum(mbc.Metrics.PostgresqlTransactionsDurationSum),
 		metricPostgresqlTupDeleted:               newMetricPostgresqlTupDeleted(mbc.Metrics.PostgresqlTupDeleted),
@@ -4951,7 +5389,11 @@ func (mb *MetricsBuilder) EmitForResource(options ...ResourceMetricsOption) {
 	mb.metricPostgresqlQueryCount.emit(ils.Metrics())
 	mb.metricPostgresqlQueryDeallocations.emit(ils.Metrics())
 	mb.metricPostgresqlQueryTotalExecTime.emit(ils.Metrics())
+	mb.metricPostgresqlReplicaDelayPlanned.emit(ils.Metrics())
+	mb.metricPostgresqlReplicaLag.emit(ils.Metrics())
+	mb.metricPostgresqlReplicaStreaming.emit(ils.Metrics())
 	mb.metricPostgresqlReplicationDataDelay.emit(ils.Metrics())
+	mb.metricPostgresqlReplicationSlotRetained.emit(ils.Metrics())
 	mb.metricPostgresqlRollbacks.emit(ils.Metrics())
 	mb.metricPostgresqlRows.emit(ils.Metrics())
 	mb.metricPostgresqlRowsDeleted.emit(ils.Metrics())
@@ -4968,6 +5410,7 @@ func (mb *MetricsBuilder) EmitForResource(options ...ResourceMetricsOption) {
 	mb.metricPostgresqlToastBlocksHit.emit(ils.Metrics())
 	mb.metricPostgresqlToastIndexBlocksRead.emit(ils.Metrics())
 	mb.metricPostgresqlToastSize.emit(ils.Metrics())
+	mb.metricPostgresqlTransactionIDAge.emit(ils.Metrics())
 	mb.metricPostgresqlTransactionsDurationMax.emit(ils.Metrics())
 	mb.metricPostgresqlTransactionsDurationSum.emit(ils.Metrics())
 	mb.metricPostgresqlTupDeleted.emit(ils.Metrics())
@@ -5176,9 +5619,29 @@ func (mb *MetricsBuilder) RecordPostgresqlQueryTotalExecTimeDataPoint(ts pcommon
 	mb.metricPostgresqlQueryTotalExecTime.recordDataPoint(mb.startTime, ts, val, queryTextAttributeValue, queryIDAttributeValue)
 }
 
+// RecordPostgresqlReplicaDelayPlannedDataPoint adds a data point to postgresql.replica.delay.planned metric.
+func (mb *MetricsBuilder) RecordPostgresqlReplicaDelayPlannedDataPoint(ts pcommon.Timestamp, val float64) {
+	mb.metricPostgresqlReplicaDelayPlanned.recordDataPoint(mb.startTime, ts, val)
+}
+
+// RecordPostgresqlReplicaLagDataPoint adds a data point to postgresql.replica.lag metric.
+func (mb *MetricsBuilder) RecordPostgresqlReplicaLagDataPoint(ts pcommon.Timestamp, val float64, postgresqlReplicationSourceAttributeValue string) {
+	mb.metricPostgresqlReplicaLag.recordDataPoint(mb.startTime, ts, val, postgresqlReplicationSourceAttributeValue)
+}
+
+// RecordPostgresqlReplicaStreamingDataPoint adds a data point to postgresql.replica.streaming metric.
+func (mb *MetricsBuilder) RecordPostgresqlReplicaStreamingDataPoint(ts pcommon.Timestamp, val int64, postgresqlReplicationSourceAttributeValue string) {
+	mb.metricPostgresqlReplicaStreaming.recordDataPoint(mb.startTime, ts, val, postgresqlReplicationSourceAttributeValue)
+}
+
 // RecordPostgresqlReplicationDataDelayDataPoint adds a data point to postgresql.replication.data_delay metric.
 func (mb *MetricsBuilder) RecordPostgresqlReplicationDataDelayDataPoint(ts pcommon.Timestamp, val int64, replicationClientAttributeValue string) {
 	mb.metricPostgresqlReplicationDataDelay.recordDataPoint(mb.startTime, ts, val, replicationClientAttributeValue)
+}
+
+// RecordPostgresqlReplicationSlotRetainedDataPoint adds a data point to postgresql.replication.slot.retained metric.
+func (mb *MetricsBuilder) RecordPostgresqlReplicationSlotRetainedDataPoint(ts pcommon.Timestamp, val int64, postgresqlReplicationSlotNameAttributeValue string, postgresqlReplicationSlotTypeAttributeValue AttributePostgresqlReplicationSlotType, postgresqlReplicationSlotActiveAttributeValue bool) {
+	mb.metricPostgresqlReplicationSlotRetained.recordDataPoint(mb.startTime, ts, val, postgresqlReplicationSlotNameAttributeValue, postgresqlReplicationSlotTypeAttributeValue.String(), postgresqlReplicationSlotActiveAttributeValue)
 }
 
 // RecordPostgresqlRollbacksDataPoint adds a data point to postgresql.rollbacks metric.
@@ -5259,6 +5722,11 @@ func (mb *MetricsBuilder) RecordPostgresqlToastIndexBlocksReadDataPoint(ts pcomm
 // RecordPostgresqlToastSizeDataPoint adds a data point to postgresql.toast.size metric.
 func (mb *MetricsBuilder) RecordPostgresqlToastSizeDataPoint(ts pcommon.Timestamp, val int64) {
 	mb.metricPostgresqlToastSize.recordDataPoint(mb.startTime, ts, val)
+}
+
+// RecordPostgresqlTransactionIDAgeDataPoint adds a data point to postgresql.transaction_id.age metric.
+func (mb *MetricsBuilder) RecordPostgresqlTransactionIDAgeDataPoint(ts pcommon.Timestamp, val int64) {
+	mb.metricPostgresqlTransactionIDAge.recordDataPoint(mb.startTime, ts, val)
 }
 
 // RecordPostgresqlTransactionsDurationMaxDataPoint adds a data point to postgresql.transactions.duration.max metric.

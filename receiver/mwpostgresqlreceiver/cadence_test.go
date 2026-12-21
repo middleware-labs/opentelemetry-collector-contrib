@@ -341,9 +341,9 @@ func TestCadenceUnsetRunsEveryFamilyEveryScrape(t *testing.T) {
 		}
 	}
 	// getQueryStatsMax is a one-time sizing probe, so only the first scrape
-	// issues the full 22-query set that TestCollectionPlanAllEnabledIssuesEveryQuery pins.
-	assert.Len(t, records[0].calls, 22)
-	assert.Len(t, records[1].calls, 21)
+	// issues the full 25-query set that TestCollectionPlanAllEnabledIssuesEveryQuery pins.
+	assert.Len(t, records[0].calls, 25)
+	assert.Len(t, records[1].calls, 24)
 }
 
 // TestCadenceToleratesTickJitter covers the two edges of the due check: a
