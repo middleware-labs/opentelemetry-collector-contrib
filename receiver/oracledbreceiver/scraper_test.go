@@ -3596,3 +3596,15 @@ func TestShutdownNilDBCleanup(t *testing.T) {
 	}
 	require.NoError(t, scrpr.shutdown(t.Context()))
 }
+
+func TestSessionCountQueryByConnection(t *testing.T) {
+	pdb := &oracleScraper{instanceInfo: oracleInstanceInfo{isCDB: true, connectedToPDB: true}}
+	assert.Equal(t, sessionCountPDBSQL, pdb.sessionCountQuery())
+	assert.Contains(t, sessionCountPDBSQL, "con_id = SYS_CONTEXT('USERENV', 'CON_ID')")
+	assert.True(t, strings.HasPrefix(sessionCountPDBSQL, "select status, type, count(*) as VALUE FROM v$session"))
+
+	for _, info := range []oracleInstanceInfo{{}, {isCDB: true}} {
+		plain := &oracleScraper{instanceInfo: info}
+		assert.Equal(t, sessionCountSQL, plain.sessionCountQuery())
+	}
+}

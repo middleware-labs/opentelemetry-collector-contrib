@@ -205,6 +205,9 @@ const (
 	userCallsStat                 = "user calls"
 
 	sessionCountSQL = "select status, type, count(*) as VALUE FROM v$session GROUP BY status, type"
+	// sessionCountPDBSQL: inside a PDB, v$session also lists the server's background
+	// processes (con_id 0), which do not count towards the PDB's SESSIONS limit.
+	sessionCountPDBSQL = "select status, type, count(*) as VALUE FROM v$session WHERE con_id = SYS_CONTEXT('USERENV', 'CON_ID') GROUP BY status, type"
 	// sessionCountCDBSQL extends sessionCountSQL with per-PDB breakdown via v$containers join.
 	sessionCountCDBSQL      = "select s.status, s.type, c.name as PDB_NAME, count(*) as VALUE FROM v$session s, v$containers c WHERE s.con_id = c.con_id(+) GROUP BY s.status, s.type, c.name"
 	systemResourceLimitsSQL = "select RESOURCE_NAME, CURRENT_UTILIZATION, LIMIT_VALUE, CASE WHEN TRIM(INITIAL_ALLOCATION) LIKE 'UNLIMITED' THEN '-1' ELSE TRIM(INITIAL_ALLOCATION) END as INITIAL_ALLOCATION, CASE WHEN TRIM(LIMIT_VALUE) LIKE 'UNLIMITED' THEN '-1' ELSE TRIM(LIMIT_VALUE) END as LIMIT_VALUE from v$resource_limit"
@@ -718,7 +721,7 @@ func (s *oracleScraper) start(ctx context.Context, _ component.Host) error {
 		s.sessionCountClient = s.clientProviderFunc(s.db, sessionCountCDBSQL, s.logger)
 	} else {
 		s.statsClient = s.clientProviderFunc(s.db, statsSQL, s.logger)
-		s.sessionCountClient = s.clientProviderFunc(s.db, sessionCountSQL, s.logger)
+		s.sessionCountClient = s.clientProviderFunc(s.db, s.sessionCountQuery(), s.logger)
 	}
 	// Granted separately from the per-PDB metric views probed above; without them the DBA_* variants still work.
 	s.useCDBProceduresView = s.instanceInfo.isCDB && !s.instanceInfo.connectedToPDB &&
@@ -760,6 +763,14 @@ func (s *oracleScraper) start(ctx context.Context, _ component.Host) error {
 		s.sysmetricCDBClient = s.clientProviderFunc(s.db, sysmetricCDBSQL, s.logger)
 	}
 	return nil
+}
+
+// sessionCountQuery picks the non-root session query; 11g has no con_id, so only PDBs get the filter.
+func (s *oracleScraper) sessionCountQuery() string {
+	if s.instanceInfo.connectedToPDB {
+		return sessionCountPDBSQL
+	}
+	return sessionCountSQL
 }
 
 func (s *oracleScraper) scrape(ctx context.Context) (pmetric.Metrics, error) {
@@ -1312,7 +1323,7 @@ func (s *oracleScraper) scrape(ctx context.Context) (pmetric.Metrics, error) {
 	}
 
 	if s.metricsBuilderConfig.Metrics.OracledbSessionsUsage.Enabled {
-		sessionQueryName := sessionCountSQL
+		sessionQueryName := s.sessionCountQuery()
 		if s.isCDBRoot {
 			sessionQueryName = sessionCountCDBSQL
 		}
